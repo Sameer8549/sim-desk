@@ -1,18 +1,18 @@
 import { buildApp } from "./app.js";
 import { parseEnv } from "./config/env.js";
-import { checkDatabaseHealth, createPool } from "./db/pool.js";
+import { checkDatabaseHealth, createPrismaClient } from "./db/prisma.js";
 
 async function main(): Promise<void> {
   const env = parseEnv();
-  const pool = createPool(env.DATABASE_URL);
+  const prisma = createPrismaClient(env.DATABASE_URL);
 
   const app = await buildApp({
     env,
-    checkDb: () => checkDatabaseHealth(pool),
+    checkDb: () => checkDatabaseHealth(prisma),
   });
 
   app.addHook("onClose", async () => {
-    await pool.end();
+    await prisma.$disconnect();
   });
 
   const shutdown = async (signal: string) => {

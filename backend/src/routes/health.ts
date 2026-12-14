@@ -1,5 +1,5 @@
-import type { FastifyInstance } from "fastify";
-import type { DbHealthResult } from "../db/pool.js";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { DbHealthResult } from "../db/prisma.js";
 
 export interface HealthRouteDeps {
   checkDb: () => Promise<DbHealthResult>;
@@ -14,7 +14,7 @@ function livenessPayload() {
   };
 }
 
-/** Registers liveness and database-backed readiness health endpoints. */
+/** Registers liveness (/health, /health/live) and readiness (/ready, /health/ready) endpoints. */
 export async function registerHealthRoutes(
   app: FastifyInstance,
   deps: HealthRouteDeps,
@@ -22,7 +22,7 @@ export async function registerHealthRoutes(
   app.get("/health", async () => livenessPayload());
   app.get("/health/live", async () => livenessPayload());
 
-  app.get("/health/ready", async (_request, reply) => {
+  const handleReady = async (_request: FastifyRequest, reply: FastifyReply) => {
     const db = await deps.checkDb();
     const timestamp = new Date().toISOString();
 
@@ -40,5 +40,8 @@ export async function registerHealthRoutes(
       latencyMs: db.latencyMs,
       timestamp,
     });
-  });
+  };
+
+  app.get("/ready", handleReady);
+  app.get("/health/ready", handleReady);
 }

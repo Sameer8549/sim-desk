@@ -2,7 +2,7 @@ import cors from "@fastify/cors";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 import type { Env } from "./config/env.js";
-import type { DbHealthResult } from "./db/pool.js";
+import type { DbHealthResult } from "./db/prisma.js";
 import { registerHealthRoutes } from "./routes/health.js";
 
 export interface BuildAppOptions {
@@ -43,7 +43,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
     const statusCode =
       typeof (error as { statusCode?: unknown }).statusCode === "number"
-        ? ((error as { statusCode: number }).statusCode)
+        ? (error as { statusCode: number }).statusCode
         : 500;
 
     if (statusCode >= 500) {

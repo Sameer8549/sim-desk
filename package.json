@@ -12,7 +12,18 @@
     "typecheck:frontend": "pnpm --filter ./frontend exec tsc --noEmit",
     "dev:backend": "pnpm --filter @sim-desk/backend dev",
     "build:backend": "pnpm --filter @sim-desk/backend build",
+    "lint:backend": "pnpm --filter @sim-desk/backend lint",
     "typecheck:backend": "pnpm --filter @sim-desk/backend typecheck",
-    "test:backend": "pnpm --filter @sim-desk/backend test"
+    "test:backend": "pnpm --filter @sim-desk/backend test",
+    "db:seed": "pnpm --filter @sim-desk/backend db:seed",
+    "db:reset": "pnpm --filter @sim-desk/backend db:reset"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "esbuild",
+      "prisma"
+    ]
   }
 }
