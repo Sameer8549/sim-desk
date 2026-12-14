@@ -16,10 +16,15 @@
     "prisma:generate": "prisma generate",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
-    "db:reset": "tsx src/scripts/db-reset.ts"
+    "db:reset": "tsx src/scripts/db-reset.ts",
+    "user:create": "tsx src/scripts/user-create.ts"
   },
   "dependencies": {
+    "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "^11.0.0",
+    "@fastify/helmet": "^13.2.1",
+    "@fastify/rate-limit": "^11.3.0",
+    "@node-rs/argon2": "^2.2.2",
     "@prisma/client": "^6.5.0",
     "fastify": "^5.2.0",
     "pg": "^8.13.0",

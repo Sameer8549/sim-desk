@@ -378,3 +378,40 @@ model IdSequence {
   lastVal   Int      @default(0)
   updatedAt DateTime @updatedAt
 }
+
+model Operator {
+  id           String               @id @default(cuid())
+  email        String               @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+  sessions     OperatorSession[]
+  resetTokens  PasswordResetToken[]
+}
+
+model OperatorSession {
+  id         String    @id @default(cuid())
+  tokenHash  String    @unique
+  csrfToken  String
+  operatorId String
+  operator   Operator  @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([operatorId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id         String    @id @default(cuid())
+  tokenHash  String    @unique
+  operatorId String
+  operator   Operator  @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([operatorId])
+}

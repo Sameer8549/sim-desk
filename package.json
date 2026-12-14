@@ -16,7 +16,8 @@
     "typecheck:backend": "pnpm --filter @sim-desk/backend typecheck",
     "test:backend": "pnpm --filter @sim-desk/backend test",
     "db:seed": "pnpm --filter @sim-desk/backend db:seed",
-    "db:reset": "pnpm --filter @sim-desk/backend db:reset"
+    "db:reset": "pnpm --filter @sim-desk/backend db:reset",
+    "user:create": "pnpm --filter @sim-desk/backend user:create"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
