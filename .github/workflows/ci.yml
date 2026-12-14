@@ -34,7 +34,7 @@ jobs:
         run: pnpm --filter ./frontend build
 
   backend:
-    name: Backend Typecheck, Build & Test
+    name: Backend Lint, Typecheck, Migrations & Tests
     runs-on: ubuntu-latest
 
     services:
@@ -70,13 +70,28 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Generate Prisma Client
+        run: pnpm --filter @sim-desk/backend prisma:generate
+
+      - name: Lint & format check backend
+        run: |
+          pnpm --filter @sim-desk/backend lint
+          pnpm --filter @sim-desk/backend format:check
+
       - name: Typecheck backend
         run: pnpm --filter @sim-desk/backend typecheck
 
       - name: Build backend
         run: pnpm --filter @sim-desk/backend build
 
-      - name: Run backend tests
+      - name: Run migrations and seed
+        env:
+          DATABASE_URL: postgresql://simdesk@localhost:5432/simdesk
+        run: |
+          pnpm --filter @sim-desk/backend db:migrate:deploy
+          pnpm --filter @sim-desk/backend db:seed
+
+      - name: Run backend unit and PostgreSQL trigger tests
         env:
           NODE_ENV: test
           DATABASE_URL: postgresql://simdesk@localhost:5432/simdesk
