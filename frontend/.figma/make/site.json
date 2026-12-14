@@ -1,0 +1,10 @@
+{
+  "description": "Helps HKBK Group operators manage SIM and phone inventory, handovers, billing, and reports with clear, secure tracking of device status and identifiers.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

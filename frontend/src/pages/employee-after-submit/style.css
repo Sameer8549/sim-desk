@@ -1,0 +1,77 @@
+@import url("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,800&family=DM+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600;700&display=swap");
+@import "tailwindcss";
+
+:root {
+  --black: #000;
+  --white: #fff;
+  --yellow: #ffe500;
+  --pink: #ff9fba;
+  font-family: "Instrument Sans", sans-serif;
+  color: var(--black);
+  background: var(--white);
+}
+@layer base {
+  body { min-width: 320px; min-height: 100vh; background: var(--white); font-size: 18px; line-height: 1.5; }
+  button { font: inherit; cursor: pointer; }
+  :where(button, a):focus-visible { outline: 3px solid var(--black); outline-offset: 3px; }
+}
+* { box-sizing: border-box; }
+.after-page { width: min(100%, 768px); min-height: 100svh; margin: 0 auto; background: var(--white); }
+.after-header { min-height: 82px; border-bottom: 2px solid var(--black); padding: 12px 18px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.after-header img { width: 132px; height: 48px; object-fit: contain; object-position: left center; }
+.after-header div { text-align: right; }
+.after-header span, .after-header strong { display: block; }
+.after-header span { font-size: 17px; font-weight: 700; }
+.after-header strong { margin-top: 2px; font: 500 16px/1 "DM Mono", monospace; text-transform: uppercase; }
+.after-page main { min-height: calc(100svh - 82px); padding: 24px 18px max(18px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; }
+.after-mono { font-family: "DM Mono", monospace; }
+.after-copy { margin: auto 0; }
+.after-kicker { display: block; margin-bottom: 10px; font-size: 17px; font-weight: 700; text-transform: capitalize; }
+h1 { margin: 0; font: 800 38px/1.05 "Bricolage Grotesque", sans-serif; letter-spacing: -.035em; overflow-wrap: anywhere; }
+.after-copy > p { margin: 16px 0 0; font-size: 19px; }
+.quiet-contact { min-height: 56px; margin-top: 22px; color: var(--black); display: flex; align-items: flex-end; justify-content: center; text-align: center; font-size: 16px; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+.after-button { width: 100%; min-height: 64px; border: 2px solid var(--black); padding: 8px 18px; background: var(--yellow); box-shadow: 4px 4px 0 var(--black); color: var(--black); display: flex; align-items: center; justify-content: center; text-align: center; font-size: 20px; line-height: 1.2; font-weight: 700; text-decoration: none; transition: transform 120ms ease, box-shadow 120ms ease; }
+.after-button:active { transform: translate(4px, 4px); box-shadow: none; }
+
+.live-state { min-height: 48px; border-bottom: 2px solid var(--black); display: grid; grid-template-columns: 12px 1fr auto; align-items: center; gap: 10px; font-size: 16px; }
+.live-state i { width: 10px; height: 10px; border: 2px solid var(--black); border-radius: 50%; background: var(--yellow); animation: statusPulse 1.8s ease infinite; }
+.live-state span { font-weight: 700; }
+.live-state b { font: 500 16px/1 "DM Mono", monospace; }
+.waiting-pill { min-height: 76px; margin-top: 32px; border: 2px solid var(--black); padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.waiting-pill span { font-size: 17px; font-weight: 700; }
+.waiting-pill strong { font-size: 22px; }
+
+.approved-copy { text-align: center; }
+.approved-tick { width: 112px; height: 112px; margin: 0 auto 28px; border: 2px solid var(--black); border-radius: 50%; background: var(--yellow); box-shadow: 4px 4px 0 var(--black); display: grid; place-items: center; }
+.approved-tick svg { width: 70px; height: 70px; fill: none; stroke: var(--black); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.approved-tick path { stroke-dasharray: 62; stroke-dashoffset: 62; animation: drawTick 400ms ease 100ms forwards; }
+.approved-copy p { font-weight: 700; }
+
+.message-screen .after-copy { width: 100%; border-top: 2px solid var(--black); border-bottom: 2px solid var(--black); padding: 28px 0; }
+.message-screen > .after-button { margin-top: auto; }
+.reason-box { margin-top: 28px; border: 3px solid var(--pink); padding: 16px; }
+.reason-box span { display: block; font-size: 16px; font-weight: 700; }
+.reason-box p { margin: 6px 0 0; font-size: 18px; font-weight: 600; }
+
+.after-toast { position: fixed; z-index: 20; left: 18px; right: 18px; bottom: calc(22px + env(safe-area-inset-bottom)); width: min(calc(100% - 36px), 732px); margin: auto; border: 2px solid var(--black); background: var(--white); padding: 12px 14px; display: flex; align-items: center; gap: 10px; animation: toastIn 220ms ease both; }
+.after-toast span { width: 34px; height: 34px; border: 2px solid var(--black); border-radius: 50%; background: var(--yellow); display: grid; place-items: center; flex: none; font-weight: 700; }
+.after-toast strong { font-size: 17px; }
+
+@keyframes statusPulse { 50% { transform: scale(.65); opacity: .55; } }
+@keyframes drawTick { to { stroke-dashoffset: 0; } }
+@keyframes toastIn { from { transform: translateY(18px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+@media (max-width: 374px) {
+  .after-header, .after-page main { padding-inline: 14px; }
+  .after-header img { width: 118px; }
+  h1 { font-size: 34px; }
+}
+@media (min-width: 600px) {
+  .after-page main { padding-inline: 28px; }
+  h1 { font-size: 46px; }
+  .after-copy { max-width: 650px; }
+  .approved-copy { margin-inline: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .approved-tick path { stroke-dashoffset: 0; }
+}

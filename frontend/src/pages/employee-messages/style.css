@@ -1,0 +1,89 @@
+@import "tailwindcss";
+
+:root {
+  font-family: Arial, Helvetica, sans-serif;
+  color: #111b21;
+  background: #d9d5ce;
+}
+
+@layer base {
+  body { min-width: 320px; min-height: 100vh; background: #d9d5ce; font-size: 16px; line-height: 1.42; }
+  a:focus-visible { outline: 3px solid #111b21; outline-offset: 3px; }
+}
+
+* { box-sizing: border-box; }
+.message-canvas {
+  width: min(100%, 390px);
+  min-height: 100svh;
+  margin: 0 auto;
+  padding: 18px 12px max(24px, env(safe-area-inset-bottom));
+  background-color: #efeae2;
+  background-image:
+    radial-gradient(circle at 12px 12px, rgba(17, 27, 33, .035) 1.5px, transparent 1.5px),
+    radial-gradient(circle at 36px 36px, rgba(17, 27, 33, .025) 1.5px, transparent 1.5px);
+  background-size: 48px 48px;
+}
+.chat-date {
+  width: max-content;
+  margin: 0 auto 18px;
+  border-radius: 8px;
+  background: #fff;
+  padding: 6px 10px;
+  box-shadow: 0 1px 1px rgba(17, 27, 33, .15);
+  color: #54656f;
+  font-size: 13px;
+  font-weight: 700;
+}
+.chat-thread { display: flex; flex-direction: column; gap: 12px; }
+.chat-bubble {
+  position: relative;
+  width: fit-content;
+  max-width: 88%;
+  border-radius: 8px;
+  padding: 9px 10px 7px;
+  box-shadow: 0 1px 1px rgba(17, 27, 33, .2);
+}
+.chat-bubble.incoming {
+  align-self: flex-start;
+  border-top-left-radius: 2px;
+  background: #fff;
+}
+.chat-bubble.outgoing {
+  align-self: flex-end;
+  border-top-right-radius: 2px;
+  background: #d9fdd3;
+}
+.chat-bubble p {
+  margin: 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.chat-bubble a {
+  min-height: 44px;
+  margin-top: 7px;
+  border-top: 1px solid rgba(17, 27, 33, .2);
+  color: #006c9c;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.chat-bubble time {
+  margin-top: 2px;
+  color: #667781;
+  display: block;
+  text-align: right;
+  font-size: 12px;
+  line-height: 1;
+}
+
+@media (max-width: 359px) {
+  .message-canvas { padding-inline: 8px; }
+  .chat-bubble { max-width: 92%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; }
+}
