@@ -8,6 +8,7 @@ async function main(): Promise<void> {
 
   const app = await buildApp({
     env,
+    prisma,
     checkDb: () => checkDatabaseHealth(prisma),
   });
 
@@ -21,7 +22,7 @@ async function main(): Promise<void> {
       await app.close();
       process.exit(0);
     } catch (err) {
-      app.log.error(err, "Error during shutdown");
+      app.log.error({ err }, "Error during shutdown");
       process.exit(1);
     }
   };

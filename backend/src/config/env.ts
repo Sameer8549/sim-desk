@@ -12,8 +12,14 @@ const envSchema = z.object({
       "DATABASE_URL must be a PostgreSQL connection string",
     ),
   CORS_ORIGIN: z.string().min(1).default("http://localhost:8443"),
+  APP_URL: z.string().url().default("http://localhost:8443"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
   ALLOW_DB_RESET: z.enum(["true", "false"]).optional(),
+  COOKIE_SECURE: z.enum(["true", "false"]).optional(),
+  SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(24),
+  BODY_LIMIT_BYTES: z.coerce.number().int().min(1024).max(10_485_760).default(1_048_576),
+  LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100).default(5),
+  LOGIN_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
 });
 
 export type Env = z.infer<typeof envSchema>;
