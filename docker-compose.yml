@@ -1,0 +1,73 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-simdesk}
+      POSTGRES_DB: ${POSTGRES_DB:-simdesk}
+      POSTGRES_HOST_AUTH_METHOD: ${POSTGRES_HOST_AUTH_METHOD:-trust}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - simdesk_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-simdesk} -d ${POSTGRES_DB:-simdesk}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      HOST: 0.0.0.0
+      PORT: 3001
+      DATABASE_URL: ${DATABASE_URL:-postgresql://simdesk@postgres:5432/simdesk}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8443}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${BACKEND_PORT:-3001}:3001"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  frontend:
+    image: node:22-alpine
+    working_dir: /app
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    volumes:
+      - .:/app
+      - simdesk_node_modules:/app/node_modules
+      - simdesk_frontend_node_modules:/app/frontend/node_modules
+    environment:
+      PORT: 8443
+      FIGMA_DEV_SERVER_HOST: 0.0.0.0
+    ports:
+      - "${FRONTEND_PORT:-8443}:8443"
+    command: >
+      sh -c "corepack enable && corepack prepare pnpm@10.15.0 --activate &&
+             pnpm --filter ./frontend install --frozen-lockfile &&
+             pnpm --filter ./frontend dev"
+
+volumes:
+  simdesk_pgdata:
+  simdesk_node_modules:
+  simdesk_frontend_node_modules:

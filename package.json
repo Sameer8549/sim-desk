@@ -9,6 +9,10 @@
   "scripts": {
     "dev:frontend": "pnpm --filter ./frontend dev",
     "build:frontend": "pnpm --filter ./frontend build",
-    "typecheck:frontend": "pnpm --filter ./frontend exec tsc --noEmit"
+    "typecheck:frontend": "pnpm --filter ./frontend exec tsc --noEmit",
+    "dev:backend": "pnpm --filter @sim-desk/backend dev",
+    "build:backend": "pnpm --filter @sim-desk/backend build",
+    "typecheck:backend": "pnpm --filter @sim-desk/backend typecheck",
+    "test:backend": "pnpm --filter @sim-desk/backend test"
   }
 }
