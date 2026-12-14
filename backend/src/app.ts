@@ -1,0 +1,141 @@
+import cookie from "@fastify/cookie";
+import cors from "@fastify/cors";
+import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
+import type { PrismaClient } from "@prisma/client";
+import Fastify, { type FastifyInstance } from "fastify";
+import { randomUUID } from "node:crypto";
+import type { Writable } from "node:stream";
+import { ZodError } from "zod";
+import type { Env } from "./config/env.js";
+import type { DbHealthResult } from "./db/prisma.js";
+import { registerAssetRoutes } from "./routes/assets.js";
+import { registerAuthRoutes, type PasswordResetLinkPayload } from "./routes/auth.js";
+import { registerHandoverAuthRoutes } from "./routes/handovers-auth.js";
+import { registerHealthRoutes } from "./routes/health.js";
+
+const LOG_REDACT_PATHS = [
+  "req.headers.cookie",
+  "req.headers.authorization",
+  'req.headers["x-csrf-token"]',
+  "req.body.password",
+  "req.body.newPassword",
+  "req.body.token",
+  "req.body.code",
+  "req.body.email",
+  "req.body.mobile",
+  "req.body.number",
+  "req.body.imei",
+  "req.body.iccid",
+  "*.password",
+  "*.passwordHash",
+  "*.email",
+  "*.mobile",
+  "*.number",
+  "*.imei",
+  "*.iccid",
+  "*.token",
+];
+
+export interface BuildAppOptions {
+  env: Env;
+  checkDb: () => Promise<DbHealthResult>;
+  prisma?: PrismaClient;
+  onPasswordResetLink?: (payload: PasswordResetLinkPayload) => void | Promise<void>;
+  logger?: boolean;
+  logStream?: Writable;
+}
+
+/** Builds and configures the Fastify application with security middleware and routes. */
+export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
+  const { env, checkDb, prisma, onPasswordResetLink, logStream } = options;
+
+  const loggerEnabled = options.logger ?? env.NODE_ENV !== "test";
+  const loggerConfig = loggerEnabled
+    ? {
+        level: env.LOG_LEVEL,
+        redact: {
+          paths: LOG_REDACT_PATHS,
+          censor: "[REDACTED]",
+        },
+        ...(logStream ? { stream: logStream } : {}),
+      }
+    : false;
+
+  const app = Fastify({
+    logger: loggerConfig,
+    bodyLimit: env.BODY_LIMIT_BYTES,
+    requestIdHeader: "x-request-id",
+    genReqId: (request) => {
+      const incoming = request.headers["x-request-id"];
+      if (typeof incoming === "string" && incoming.trim().length > 0) {
+        return incoming.trim().slice(0, 64);
+      }
+      return randomUUID();
+    },
+  });
+
+  app.addHook("onSend", async (request, reply) => {
+    reply.header("x-request-id", request.id);
+  });
+
+  await app.register(helmet, {
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+      },
+    },
+  });
+
+  const origins = env.CORS_ORIGIN.split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  await app.register(cors, {
+    origin: origins,
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "X-CSRF-Token", "X-Request-Id"],
+  });
+
+  await app.register(cookie);
+  await app.register(rateLimit, {
+    global: false,
+  });
+
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof ZodError) {
+      return reply.status(400).send({
+        error: "Validation failed",
+        details: error.flatten(),
+      });
+    }
+
+    const statusCode =
+      typeof (error as { statusCode?: unknown }).statusCode === "number"
+        ? (error as { statusCode: number }).statusCode
+        : 500;
+
+    if (statusCode >= 500) {
+      app.log.error({ reqId: _request.id, statusCode }, "Unhandled server error");
+      return reply.status(statusCode).send({
+        error: "Internal server error",
+      });
+    }
+
+    return reply.status(statusCode).send({
+      error: error instanceof Error ? error.message : "Request failed",
+    });
+  });
+
+  await registerHealthRoutes(app, { checkDb });
+
+  if (prisma) {
+    await registerAuthRoutes(app, { prisma, env, onPasswordResetLink });
+    await registerAssetRoutes(app, { prisma });
+    await registerHandoverAuthRoutes(app, { prisma, env });
+  }
+
+  return app;
+}
