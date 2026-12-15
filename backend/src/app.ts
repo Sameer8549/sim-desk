@@ -9,9 +9,11 @@ import type { Writable } from "node:stream";
 import { ZodError } from "zod";
 import type { Env } from "./config/env.js";
 import type { DbHealthResult } from "./db/prisma.js";
+import { HandoverEventBus } from "./lib/events.js";
 import { registerAssetRoutes } from "./routes/assets.js";
 import { registerAuthRoutes, type PasswordResetLinkPayload } from "./routes/auth.js";
 import { registerHandoverAuthRoutes } from "./routes/handovers-auth.js";
+import { registerHandoverRoutes } from "./routes/handovers.js";
 import { registerHealthRoutes } from "./routes/health.js";
 
 const LOG_REDACT_PATHS = [
@@ -41,6 +43,7 @@ export interface BuildAppOptions {
   env: Env;
   checkDb: () => Promise<DbHealthResult>;
   prisma?: PrismaClient;
+  eventBus?: HandoverEventBus;
   onPasswordResetLink?: (payload: PasswordResetLinkPayload) => void | Promise<void>;
   logger?: boolean;
   logStream?: Writable;
@@ -49,6 +52,7 @@ export interface BuildAppOptions {
 /** Builds and configures the Fastify application with security middleware and routes. */
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
   const { env, checkDb, prisma, onPasswordResetLink, logStream } = options;
+  const eventBus = options.eventBus ?? new HandoverEventBus();
 
   const loggerEnabled = options.logger ?? env.NODE_ENV !== "test";
   const loggerConfig = loggerEnabled
@@ -134,7 +138,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   if (prisma) {
     await registerAuthRoutes(app, { prisma, env, onPasswordResetLink });
     await registerAssetRoutes(app, { prisma, env });
-    await registerHandoverAuthRoutes(app, { prisma, env });
+    await registerHandoverAuthRoutes(app, { prisma, env, eventBus });
+    await registerHandoverRoutes(app, { prisma, env, eventBus });
   }
 
   return app;

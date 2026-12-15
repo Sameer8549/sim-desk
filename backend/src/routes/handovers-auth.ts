@@ -1,8 +1,9 @@
 import { HandoverState, type PrismaClient } from "@prisma/client";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Env } from "../config/env.js";
 import { verifyHandoverCodeHash } from "../lib/crypto.js";
+import type { HandoverEventBus } from "../lib/events.js";
 
 const MAX_CODE_ATTEMPTS = 3;
 
@@ -22,99 +23,124 @@ const verifyCodeBodySchema = z
 /** Registers employee handover code verification with 3-attempt server-side lockout. */
 export async function registerHandoverAuthRoutes(
   app: FastifyInstance,
-  deps: { prisma: PrismaClient; env: Env },
+  deps: { prisma: PrismaClient; env: Env; eventBus?: HandoverEventBus },
 ): Promise<void> {
-  const { prisma, env } = deps;
+  const { prisma, env, eventBus } = deps;
 
-  app.post(
-    "/handovers/verify-code",
-    {
-      config: {
-        rateLimit: {
-          max: env.LOGIN_RATE_LIMIT_MAX * 2,
-          timeWindow: env.LOGIN_RATE_LIMIT_WINDOW_MS,
-        },
-      },
-    },
-    async (request, reply) => {
-      const { token, assetId, code } = verifyCodeBodySchema.parse(request.body);
+  const verifyHandler = async (request: FastifyRequest, reply: FastifyReply) => {
+    const { token, assetId, code } = verifyCodeBodySchema.parse(request.body);
 
-      const handover = await prisma.handover.findFirst({
-        where: token
-          ? { token }
-          : {
-              assetId,
-              state: { in: [HandoverState.WAITING, HandoverState.SCANNED, HandoverState.LOCKED] },
-            },
-        orderBy: { createdAt: "desc" },
+    const handover = await prisma.handover.findFirst({
+      where: token
+        ? { token }
+        : {
+            assetId,
+            state: { in: [HandoverState.WAITING, HandoverState.SCANNED, HandoverState.LOCKED] },
+          },
+      orderBy: { createdAt: "desc" },
+    });
+
+    if (!handover) {
+      return reply.status(404).send({ ok: false, error: "none" });
+    }
+
+    if (handover.state === HandoverState.LOCKED) {
+      return reply.status(423).send({ ok: false, error: "locked", attemptsRemaining: 0 });
+    }
+
+    if (handover.state !== HandoverState.WAITING && handover.state !== HandoverState.SCANNED) {
+      return reply.status(404).send({ ok: false, error: "none" });
+    }
+
+    if (handover.expiresAt.getTime() <= Date.now()) {
+      await prisma.handover.update({
+        where: { id: handover.id },
+        data: { state: HandoverState.EXPIRED },
       });
+      eventBus?.emit({
+        event: "handover.expired",
+        token: handover.token,
+        assetId: handover.assetId,
+        kind: handover.kind,
+        state: HandoverState.EXPIRED,
+        expiresAt: handover.expiresAt.toISOString(),
+      });
+      return reply.status(410).send({ ok: false, error: "expired" });
+    }
 
-      if (!handover) {
-        return reply.status(404).send({ ok: false, error: "none" });
-      }
+    const valid = verifyHandoverCodeHash(code, handover.codeHash);
+    if (!valid) {
+      const nextAttempts = handover.attempts + 1;
+      const locked = nextAttempts >= MAX_CODE_ATTEMPTS;
 
-      if (handover.state === HandoverState.LOCKED) {
-        return reply.status(423).send({ ok: false, error: "locked", attemptsRemaining: 0 });
-      }
-
-      if (handover.state !== HandoverState.WAITING && handover.state !== HandoverState.SCANNED) {
-        return reply.status(404).send({ ok: false, error: "none" });
-      }
-
-      if (handover.expiresAt.getTime() <= Date.now()) {
-        await prisma.handover.update({
+      await prisma.$transaction(async (tx) => {
+        await tx.handover.update({
           where: { id: handover.id },
-          data: { state: HandoverState.EXPIRED },
-        });
-        return reply.status(410).send({ ok: false, error: "expired" });
-      }
-
-      const valid = verifyHandoverCodeHash(code, handover.codeHash);
-      if (!valid) {
-        const nextAttempts = handover.attempts + 1;
-        const locked = nextAttempts >= MAX_CODE_ATTEMPTS;
-
-        await prisma.$transaction(async (tx) => {
-          await tx.handover.update({
-            where: { id: handover.id },
-            data: {
-              attempts: nextAttempts,
-              ...(locked ? { state: HandoverState.LOCKED } : {}),
-            },
-          });
-
-          if (locked) {
-            await tx.activityLog.create({
-              data: {
-                action: "Handover locked",
-                assetId: handover.assetId,
-                assetRef: handover.assetId,
-                details: "Locked after 3 incorrect verification code attempts",
-                actor: "System",
-              },
-            });
-          }
+          data: {
+            attempts: nextAttempts,
+            ...(locked ? { state: HandoverState.LOCKED } : {}),
+          },
         });
 
         if (locked) {
-          return reply.status(423).send({ ok: false, error: "locked", attemptsRemaining: 0 });
+          await tx.activityLog.create({
+            data: {
+              action: "Handover locked",
+              assetId: handover.assetId,
+              assetRef: handover.assetId,
+              details: "Locked after 3 incorrect verification code attempts",
+              actor: "System",
+            },
+          });
         }
+      });
 
-        return reply.status(400).send({
-          ok: false,
-          error: "wrong",
-          attemptsRemaining: MAX_CODE_ATTEMPTS - nextAttempts,
+      if (locked) {
+        eventBus?.emit({
+          event: "handover.locked",
+          token: handover.token,
+          assetId: handover.assetId,
+          kind: handover.kind,
+          state: HandoverState.LOCKED,
+          expiresAt: handover.expiresAt.toISOString(),
         });
+        return reply.status(423).send({ ok: false, error: "locked", attemptsRemaining: 0 });
       }
 
-      if (handover.state === HandoverState.WAITING) {
-        await prisma.handover.update({
-          where: { id: handover.id },
-          data: { state: HandoverState.SCANNED },
-        });
-      }
+      return reply.status(400).send({
+        ok: false,
+        error: "wrong",
+        attemptsRemaining: MAX_CODE_ATTEMPTS - nextAttempts,
+      });
+    }
 
-      return reply.status(200).send({ ok: true, token: handover.token });
+    if (handover.state === HandoverState.WAITING) {
+      await prisma.handover.update({
+        where: { id: handover.id },
+        data: { state: HandoverState.SCANNED },
+      });
+      eventBus?.emit({
+        event: "handover.scanned",
+        token: handover.token,
+        assetId: handover.assetId,
+        kind: handover.kind,
+        state: HandoverState.SCANNED,
+        expiresAt: handover.expiresAt.toISOString(),
+      });
+    }
+
+    return reply.status(200).send({ ok: true, token: handover.token });
+  };
+
+  const routeConfig = {
+    config: {
+      rateLimit: {
+        max: env.LOGIN_RATE_LIMIT_MAX * 2,
+        timeWindow: env.LOGIN_RATE_LIMIT_WINDOW_MS,
+      },
     },
-  );
+  };
+
+  app.post("/public/handovers/verify", routeConfig, verifyHandler);
+  app.post("/handovers/verify-code", routeConfig, verifyHandler);
 }

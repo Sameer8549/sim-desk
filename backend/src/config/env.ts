@@ -20,6 +20,9 @@ const envSchema = z.object({
   BODY_LIMIT_BYTES: z.coerce.number().int().min(1024).max(10_485_760).default(1_048_576),
   LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100).default(5),
   LOGIN_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
+  HANDOVER_TTL_MINUTES: z.coerce.number().int().min(1).max(120).default(10),
+  DEFAULT_DUE_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  ENABLE_JOBS: z.enum(["true", "false"]).optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
