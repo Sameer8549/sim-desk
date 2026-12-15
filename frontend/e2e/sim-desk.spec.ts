@@ -151,10 +151,14 @@ test.describe("SIM Desk dual-context operator and employee flows", () => {
 
     await expect(opPage.getByRole("heading", { name: "Results" })).toBeVisible();
     await expect(opPage.locator(".caution-banner")).toContainText("No usage data does not mean a SIM is inactive.");
-    await opPage.getByRole("button", { name: /^Matched/i }).click();
     await expect(opPage.locator(".result-row").first()).toBeVisible();
-    await opPage.getByRole("button", { name: "Mark verified" }).first().click();
+    await expect(opPage.locator(".result-row").first()).toContainText("Unexpected charge");
+    await opPage.getByRole("button", { name: "Review" }).first().click();
+    await expect(opPage.locator(".review-drawer")).toBeVisible();
+    await opPage.locator(".review-drawer").getByRole("button", { name: "Mark verified" }).click();
     await expect(opPage.getByRole("button", { name: "Verified", exact: true }).first()).toBeVisible();
+    await opPage.getByRole("button", { name: /^Unmatched/i }).click();
+    await expect(opPage.locator(".result-row").first()).toContainText("Not in inventory");
 
     // Check Analytics reads live data
     await opPage.goto("/reports/analytics/index.html");
