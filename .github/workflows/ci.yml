@@ -31,4 +31,71 @@ jobs:
         run: pnpm --filter ./frontend exec tsc --noEmit
 
       - name: Build frontend
+        env:
+          VITE_PUBLIC_APP_URL: https://simdesk.hkbk.edu
         run: pnpm --filter ./frontend build
+
+  backend:
+    name: Backend Lint, Typecheck, Migrations & Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: simdesk
+          POSTGRES_DB: simdesk
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        run: pnpm --filter @sim-desk/backend prisma:generate
+
+      - name: Lint & format check backend
+        run: |
+          pnpm --filter @sim-desk/backend lint
+          pnpm --filter @sim-desk/backend format:check
+
+      - name: Typecheck backend
+        run: pnpm --filter @sim-desk/backend typecheck
+
+      - name: Build backend
+        run: pnpm --filter @sim-desk/backend build
+
+      - name: Run migrations and seed
+        env:
+          DATABASE_URL: postgresql://simdesk@localhost:5432/simdesk
+        run: |
+          pnpm --filter @sim-desk/backend db:migrate:deploy
+          pnpm --filter @sim-desk/backend db:seed
+
+      - name: Run backend unit and PostgreSQL trigger tests
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://simdesk@localhost:5432/simdesk
+          LIVE_DB_TEST: "true"
+        run: pnpm --filter @sim-desk/backend test

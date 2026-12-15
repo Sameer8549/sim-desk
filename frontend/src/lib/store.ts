@@ -108,8 +108,14 @@ export const personOf = (d: DB, a: Asset) => d.people.find((p) => p.id === a.hol
 export const holderName = (d: DB, a: Asset) => personOf(d, a)?.name ?? "—";
 export const effectiveDepartment = (d: DB, a: Asset) => personOf(d, a)?.department ?? a.department ?? "—";
 export const appPath = (path: string) => `${import.meta.env.BASE_URL.replace(/\/$/, "")}${path}`;
+export const publicAppUrl = () => {
+  const configured = (import.meta.env.VITE_PUBLIC_APP_URL ?? "").trim().replace(/\/$/, "");
+  if (configured) return configured;
+  if (import.meta.env.DEV) return "http://localhost:8443";
+  throw new Error("VITE_PUBLIC_APP_URL is required");
+};
 export const handoverUrl = (assetId: string) =>
-  `${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, "")}/employee-arrival/index.html?a=${encodeURIComponent(assetId)}`;
+  `${publicAppUrl()}/s/${encodeURIComponent(assetId)}`;
 
 /* ---------- log ---------- */
 function withLog(d: DB, action: string, asset: string, details: string, who = OPERATOR): DB {
