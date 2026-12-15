@@ -3,22 +3,32 @@ import { parseEnv } from "./config/env.js";
 import { checkDatabaseHealth, createPrismaClient } from "./db/prisma.js";
 import { startHandoverJobs } from "./jobs/handover-expiry.js";
 import { HandoverEventBus } from "./lib/events.js";
+import { createNotificationProvider } from "./notifications/providers.js";
+import { NotificationService } from "./notifications/service.js";
 
 async function main(): Promise<void> {
   const env = parseEnv();
   const prisma = createPrismaClient(env.DATABASE_URL);
   const eventBus = new HandoverEventBus();
+  const notificationProvider = createNotificationProvider(env);
+  const notificationService = new NotificationService(
+    prisma,
+    notificationProvider,
+    env.QUIET_HOURS_TZ,
+  );
 
   const app = await buildApp({
     env,
     prisma,
     eventBus,
+    notificationProvider,
+    notificationService,
     checkDb: () => checkDatabaseHealth(prisma),
   });
 
   let stopJobs: (() => Promise<void>) | null = null;
   if (env.ENABLE_JOBS !== "false") {
-    const jobs = await startHandoverJobs(prisma, env.DATABASE_URL, eventBus);
+    const jobs = await startHandoverJobs(prisma, env.DATABASE_URL, eventBus, notificationService);
     stopJobs = jobs.stop;
   }
 

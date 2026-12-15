@@ -3,8 +3,6 @@ import {
   CapabilityScope,
   HandoverKind,
   HandoverState,
-  NotificationChannel,
-  NotificationStatus,
   ReturnCondition,
   type PrismaClient,
 } from "@prisma/client";
@@ -19,9 +17,16 @@ import {
   verifyHandoverCodeHash,
 } from "../lib/crypto.js";
 import type { HandoverEventBus } from "../lib/events.js";
-import { getLadderSettings, LADDER_SETTING_KEY, ladderSettingsSchema } from "../lib/ladder.js";
+import {
+  DAY_MS,
+  getLadderSettings,
+  LADDER_SETTING_KEY,
+  ladderSettingsSchema,
+} from "../lib/ladder.js";
 import { maskAssetResponse, maskNumber } from "../lib/masking.js";
 import { makeRequireOperator, requireCsrf } from "../lib/session-guard.js";
+import { NotificationRuleError, type NotificationService } from "../notifications/service.js";
+import type { NotificationTemplateName } from "../notifications/templates.js";
 
 class ReturnRouteError extends Error {
   constructor(
@@ -103,9 +108,14 @@ const suspensionDraftBodySchema = z.object({
 /** Registers multi-item return batches, chase, return-without-employee, suspension drafts, and ladder settings. */
 export async function registerReturnRoutes(
   app: FastifyInstance,
-  deps: { prisma: PrismaClient; env: Env; eventBus: HandoverEventBus },
+  deps: {
+    prisma: PrismaClient;
+    env: Env;
+    eventBus: HandoverEventBus;
+    notificationService: NotificationService;
+  },
 ): Promise<void> {
-  const { prisma, env, eventBus } = deps;
+  const { prisma, env, eventBus, notificationService } = deps;
   const requireOperator = makeRequireOperator(prisma);
 
   app.post(
@@ -566,33 +576,60 @@ export async function registerReturnRoutes(
         return reply.status(404).send({ error: "Asset not found" });
       }
 
-      const details =
-        mode === "call"
-          ? `Call attempt logged by operator${note ? `: ${note}` : ""}`
-          : `WhatsApp reminder resent by operator${note ? `: ${note}` : ""}`;
-
-      await prisma.$transaction(async (tx) => {
-        if (mode === "whatsapp" && asset.holder && !asset.holder.optedOut) {
-          await tx.notification.create({
-            data: {
-              employeeId: asset.holder.id,
-              channel: NotificationChannel.WHATSAPP,
-              template: "operator_chase",
-              payload: { assetId: asset.id, note: note ?? null },
-              status: NotificationStatus.PENDING,
-            },
-          });
+      if (mode === "whatsapp") {
+        if (!asset.holder) {
+          return reply.status(409).send({ error: "Asset has no current holder." });
         }
 
-        await tx.activityLog.create({
-          data: {
-            action: "Chased",
+        const now = new Date();
+        const settings = await getLadderSettings(prisma);
+        const daysPastDue = asset.dueDate
+          ? Math.floor((now.getTime() - asset.dueDate.getTime()) / DAY_MS)
+          : 0;
+        const template: NotificationTemplateName =
+          daysPastDue >= settings.unreturnedDays
+            ? "overdue_14d"
+            : daysPastDue >= settings.notRespondingDays
+              ? "overdue_7d"
+              : daysPastDue >= settings.secondReminderDays
+                ? "overdue_3d"
+                : "due_reminder";
+
+        try {
+          const outcome = await notificationService.sendToEmployee({
+            employeeId: asset.holder.id,
             assetId: asset.id,
-            assetRef: asset.id,
-            details,
+            template,
+            params: {
+              assetId: asset.id,
+              dueDate: asset.dueDate ? asset.dueDate.toISOString().slice(0, 10) : "today",
+              note,
+            },
             actor: operator.name,
-          },
-        });
+            now,
+          });
+          return reply.status(200).send({
+            ok: true,
+            mode,
+            assetId: asset.id,
+            notification: outcome,
+          });
+        } catch (err) {
+          if (err instanceof NotificationRuleError) {
+            return reply.status(err.statusCode).send({ error: err.message });
+          }
+          throw err;
+        }
+      }
+
+      await prisma.activityLog.create({
+        data: {
+          action: "Chased",
+          assetId: asset.id,
+          assetRef: asset.id,
+          details: `Call attempt logged by operator${note ? `: ${note}` : ""}`,
+          actor: operator.name,
+        },
       });
 
       return reply.status(200).send({ ok: true, mode, assetId: asset.id });

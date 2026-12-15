@@ -1,6 +1,8 @@
 import { HandoverState, type PrismaClient } from "@prisma/client";
 import { PgBoss } from "pg-boss";
 import type { HandoverEventBus } from "../lib/events.js";
+import type { NotificationService } from "../notifications/service.js";
+import { FLUSH_NOTIFICATIONS_QUEUE, WEEKLY_DIGEST_QUEUE } from "./notifications.js";
 import { RETURN_LADDER_QUEUE, runReturnLadder } from "./return-ladder.js";
 
 export const EXPIRE_HANDOVERS_QUEUE = "expire-handovers";
@@ -89,6 +91,7 @@ export async function startHandoverJobs(
   prisma: PrismaClient,
   databaseUrl: string,
   eventBus?: HandoverEventBus,
+  notificationService?: NotificationService,
 ): Promise<{ boss: PgBoss; stop: () => Promise<void> }> {
   const boss = new PgBoss(databaseUrl);
   await boss.start();
@@ -100,9 +103,23 @@ export async function startHandoverJobs(
 
   await boss.createQueue(RETURN_LADDER_QUEUE);
   await boss.work(RETURN_LADDER_QUEUE, async () => {
-    await runReturnLadder(prisma);
+    await runReturnLadder(prisma, new Date(), notificationService);
   });
   await boss.schedule(RETURN_LADDER_QUEUE, "0 8 * * *");
+
+  if (notificationService) {
+    await boss.createQueue(FLUSH_NOTIFICATIONS_QUEUE);
+    await boss.work(FLUSH_NOTIFICATIONS_QUEUE, async () => {
+      await notificationService.flushQueuedNotifications();
+    });
+    await boss.schedule(FLUSH_NOTIFICATIONS_QUEUE, "*/15 * * * *");
+
+    await boss.createQueue(WEEKLY_DIGEST_QUEUE);
+    await boss.work(WEEKLY_DIGEST_QUEUE, async () => {
+      await notificationService.runWeeklyDigest();
+    });
+    await boss.schedule(WEEKLY_DIGEST_QUEUE, "0 9 * * 1");
+  }
 
   return {
     boss,

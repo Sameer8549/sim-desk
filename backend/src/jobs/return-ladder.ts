@@ -7,6 +7,8 @@ import {
   type PrismaClient,
 } from "@prisma/client";
 import { DAY_MS, getLadderSettings, type LadderSettings } from "../lib/ladder.js";
+import type { NotificationService } from "../notifications/service.js";
+import type { NotificationTemplateName } from "../notifications/templates.js";
 
 export const RETURN_LADDER_QUEUE = "return-ladder";
 
@@ -39,6 +41,13 @@ const STAGE_DESCRIPTIONS: Record<
   }),
 };
 
+const STAGE_TEMPLATE: Record<ReminderStage, NotificationTemplateName> = {
+  [ReminderStage.DUE]: "due_reminder",
+  [ReminderStage.OVERDUE_3D]: "overdue_3d",
+  [ReminderStage.NOT_RESPONDING_7D]: "overdue_7d",
+  [ReminderStage.UNRETURNED_14D]: "overdue_14d",
+};
+
 function stagesForDaysPastDue(daysPastDue: number, settings: LadderSettings): ReminderStage[] {
   const stages: ReminderStage[] = [];
   if (daysPastDue >= settings.dueDaysOffset) stages.push(ReminderStage.DUE);
@@ -55,6 +64,7 @@ function stagesForDaysPastDue(daysPastDue: number, settings: LadderSettings): Re
 export async function runReturnLadder(
   prisma: PrismaClient,
   now: Date = new Date(),
+  notificationService?: NotificationService,
 ): Promise<{ checkedAssets: number; triggeredSteps: TriggeredLadderStep[] }> {
   const settings = await getLadderSettings(prisma);
 
@@ -114,45 +124,79 @@ export async function runReturnLadder(
             },
           });
 
-          if (!asset.holder!.optedOut) {
-            await tx.notification.create({
-              data: {
-                employeeId: asset.holder!.id,
-                channel: NotificationChannel.WHATSAPP,
-                template: `ladder_${stage.toLowerCase()}`,
-                payload: {
+          if (!notificationService) {
+            if (!asset.holder!.optedOut) {
+              await tx.notification.create({
+                data: {
+                  employeeId: asset.holder!.id,
                   assetId: asset.id,
-                  stage,
-                  dueDate: asset.dueDate!.toISOString(),
-                  ccDepartmentHead: stage === ReminderStage.OVERDUE_3D,
-                  noDuesOnHold: stage === ReminderStage.UNRETURNED_14D,
-                  reviewForSuspension: stage === ReminderStage.UNRETURNED_14D,
+                  channel: NotificationChannel.WHATSAPP,
+                  template: STAGE_TEMPLATE[stage],
+                  payload: {
+                    assetId: asset.id,
+                    stage,
+                    dueDate: asset.dueDate!.toISOString(),
+                    ccDepartmentHead: stage === ReminderStage.OVERDUE_3D,
+                    noDuesOnHold: stage === ReminderStage.UNRETURNED_14D,
+                    reviewForSuspension: stage === ReminderStage.UNRETURNED_14D,
+                  },
+                  status: NotificationStatus.QUEUED,
                 },
-                status: NotificationStatus.PENDING,
+              });
+            }
+
+            const logSpec = STAGE_DESCRIPTIONS[stage](
+              asset.id,
+              asset.holder!.name,
+              asset.holder!.department,
+            );
+
+            await tx.activityLog.create({
+              data: {
+                action: logSpec.action,
+                assetId: asset.id,
+                assetRef: asset.id,
+                details: logSpec.details,
+                actor: "System",
+              },
+            });
+          } else if (
+            stage === ReminderStage.NOT_RESPONDING_7D ||
+            stage === ReminderStage.UNRETURNED_14D
+          ) {
+            const logSpec = STAGE_DESCRIPTIONS[stage](
+              asset.id,
+              asset.holder!.name,
+              asset.holder!.department,
+            );
+            await tx.activityLog.create({
+              data: {
+                action: logSpec.action,
+                assetId: asset.id,
+                assetRef: asset.id,
+                details: logSpec.details,
+                actor: "System",
               },
             });
           }
-
-          const logSpec = STAGE_DESCRIPTIONS[stage](
-            asset.id,
-            asset.holder!.name,
-            asset.holder!.department,
-          );
-
-          await tx.activityLog.create({
-            data: {
-              action: logSpec.action,
-              assetId: asset.id,
-              assetRef: asset.id,
-              details: logSpec.details,
-              actor: "System",
-            },
-          });
 
           return true;
         });
 
         if (created) {
+          if (notificationService) {
+            await notificationService.sendToEmployee({
+              employeeId: asset.holder.id,
+              assetId: asset.id,
+              template: STAGE_TEMPLATE[stage],
+              params: {
+                assetId: asset.id,
+                dueDate: asset.dueDate.toISOString().slice(0, 10),
+              },
+              actor: "System",
+              now,
+            });
+          }
           triggeredSteps.push({
             assetId: asset.id,
             employeeId: asset.holder.id,

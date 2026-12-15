@@ -23,6 +23,16 @@ const envSchema = z.object({
   HANDOVER_TTL_MINUTES: z.coerce.number().int().min(1).max(120).default(10),
   DEFAULT_DUE_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   ENABLE_JOBS: z.enum(["true", "false"]).optional(),
+  NOTIFY_PROVIDER: z.enum(["console", "whatsapp", "twilio"]).default("console"),
+  QUIET_HOURS_TZ: z.string().min(1).default("Asia/Kolkata"),
+  WHATSAPP_PHONE_NUMBER_ID: z.string().optional(),
+  WHATSAPP_ACCESS_TOKEN: z.string().optional(),
+  WHATSAPP_APP_SECRET: z.string().optional(),
+  WHATSAPP_VERIFY_TOKEN: z.string().optional(),
+  TWILIO_ACCOUNT_SID: z.string().optional(),
+  TWILIO_AUTH_TOKEN: z.string().optional(),
+  TWILIO_WHATSAPP_FROM: z.string().optional(),
+  WEBHOOK_BASE_URL: z.string().url().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -10,14 +10,21 @@ import { ZodError } from "zod";
 import type { Env } from "./config/env.js";
 import type { DbHealthResult } from "./db/prisma.js";
 import { HandoverEventBus } from "./lib/events.js";
+import {
+  createNotificationProvider,
+  type NotificationProvider,
+} from "./notifications/providers.js";
+import { NotificationService } from "./notifications/service.js";
 import { registerAssetRoutes } from "./routes/assets.js";
 import { registerAuthRoutes, type PasswordResetLinkPayload } from "./routes/auth.js";
 import { registerEmployeeRoutes } from "./routes/employees.js";
 import { registerHandoverAuthRoutes } from "./routes/handovers-auth.js";
 import { registerHandoverRoutes } from "./routes/handovers.js";
 import { registerHealthRoutes } from "./routes/health.js";
+import { registerNotificationRoutes } from "./routes/notifications.js";
 import { registerReturnRoutes } from "./routes/returns.js";
 import { registerTodoRoutes } from "./routes/todo.js";
+import { registerWebhookRoutes } from "./routes/webhooks.js";
 
 const LOG_REDACT_PATHS = [
   "req.headers.cookie",
@@ -47,6 +54,8 @@ export interface BuildAppOptions {
   checkDb: () => Promise<DbHealthResult>;
   prisma?: PrismaClient;
   eventBus?: HandoverEventBus;
+  notificationProvider?: NotificationProvider;
+  notificationService?: NotificationService;
   onPasswordResetLink?: (payload: PasswordResetLinkPayload) => void | Promise<void>;
   logger?: boolean;
   logStream?: Writable;
@@ -139,12 +148,18 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await registerHealthRoutes(app, { checkDb });
 
   if (prisma) {
+    const provider = options.notificationProvider ?? createNotificationProvider(env);
+    const notificationService =
+      options.notificationService ?? new NotificationService(prisma, provider, env.QUIET_HOURS_TZ);
+
     await registerAuthRoutes(app, { prisma, env, onPasswordResetLink });
     await registerAssetRoutes(app, { prisma, env });
     await registerEmployeeRoutes(app, { prisma });
     await registerHandoverAuthRoutes(app, { prisma, env, eventBus });
     await registerHandoverRoutes(app, { prisma, env, eventBus });
-    await registerReturnRoutes(app, { prisma, env, eventBus });
+    await registerReturnRoutes(app, { prisma, env, eventBus, notificationService });
+    await registerNotificationRoutes(app, { prisma, env, notificationService });
+    await registerWebhookRoutes(app, { env, notificationService });
     await registerTodoRoutes(app, { prisma });
   }
 
