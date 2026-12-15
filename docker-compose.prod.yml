@@ -1,0 +1,56 @@
+# Reference production compose stack (deploy behind an HTTPS reverse proxy such as Nginx, Caddy, or Cloudflare)
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3001
+      DATABASE_URL: ${DATABASE_URL:?Managed Postgres URL with ?sslmode=require is required}
+      CORS_ORIGIN: ${CORS_ORIGIN:?Explicit https:// origin is required}
+      APP_URL: ${PUBLIC_APP_URL:?Public HTTPS URL is required}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Public HTTPS URL is required}
+      COOKIE_SECURE: "true"
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-24}
+      NOTIFY_PROVIDER: ${NOTIFY_PROVIDER:-whatsapp}
+      TELECOM_PROVIDER: ${TELECOM_PROVIDER:-manual}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      UPLOAD_DIR: /app/backend/uploads
+      LOG_LEVEL: info
+    volumes:
+      - simdesk_uploads:/app/backend/uploads
+    expose:
+      - "3001"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Public HTTPS URL is required at build time}
+        VITE_API_URL: /api
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_HTTP_PORT:-8080}:80"
+
+volumes:
+  simdesk_uploads:

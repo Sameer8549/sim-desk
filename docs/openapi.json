@@ -1,0 +1,823 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SIM Desk API",
+    "version": "1.0.0",
+    "description": "Institutional SIM and mobile phone inventory, QR/OTP handover, billing comparison, notifications, DPDP privacy, and telecom adapter API for HKBK Group of Institutions."
+  },
+  "servers": [
+    {
+      "url": "/api",
+      "description": "Default frontend proxy path"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "operatorCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "simdesk_session",
+        "description": "HttpOnly SameSite=Lax operator session cookie (paired with X-CSRF-Token on mutations)."
+      },
+      "handoverCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "simdesk_handover",
+        "description": "15-minute HttpOnly SameSite=Lax employee handover verification cookie."
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "LoginRequest": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 8
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ]
+      },
+      "CreateAssetRequest": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "SIM",
+              "MOBILE"
+            ]
+          },
+          "number": {
+            "type": "string",
+            "pattern": "^\\d{10}$"
+          },
+          "iccid": {
+            "type": "string",
+            "pattern": "^\\d{19,20}$"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "charge": {
+            "type": "number",
+            "minimum": 0
+          },
+          "registrationDate": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          },
+          "imei": {
+            "type": "string",
+            "pattern": "^\\d{15}$"
+          },
+          "serial": {
+            "type": "string"
+          },
+          "purchaseDate": {
+            "type": "string"
+          },
+          "department": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "OpenHandoverRequest": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ISSUE",
+              "RETURN"
+            ],
+            "default": "ISSUE"
+          }
+        },
+        "required": [
+          "assetId"
+        ]
+      },
+      "VerifyHandoverCodeRequest": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^\\d{6}$"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "SubmitEmployeeHandoverRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "employeeId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9-]{3,24}$"
+          },
+          "department": {
+            "type": "string",
+            "minLength": 1
+          },
+          "designation": {
+            "type": "string"
+          },
+          "mobile": {
+            "type": "string",
+            "pattern": "^\\d{10}$"
+          }
+        },
+        "required": [
+          "name",
+          "employeeId",
+          "department",
+          "mobile"
+        ]
+      },
+      "GenerateReportRequest": {
+        "type": "object",
+        "properties": {
+          "report": {
+            "type": "string"
+          },
+          "groupBy": {
+            "type": "string",
+            "enum": [
+              "none",
+              "month",
+              "department"
+            ],
+            "default": "none"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "pdf",
+              "xlsx",
+              "csv"
+            ]
+          },
+          "includeFullNumbers": {
+            "type": "boolean"
+          },
+          "confirmReveal": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "report",
+          "format"
+        ]
+      },
+      "TelecomConfirmedActionRequest": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 3
+          },
+          "confirm": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "reason",
+          "confirm"
+        ]
+      },
+      "RetentionPolicy": {
+        "type": "object",
+        "properties": {
+          "auditLogDays": {
+            "type": "integer",
+            "minimum": 365,
+            "maximum": 3650,
+            "default": 2555
+          },
+          "scanEventDays": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 1825,
+            "default": 365
+          },
+          "notificationDays": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 1825,
+            "default": 180
+          },
+          "formerEmployeeGraceDays": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 3650,
+            "default": 90
+          },
+          "billFileDays": {
+            "type": "integer",
+            "minimum": 180,
+            "maximum": 3650,
+            "default": 1095
+          }
+        }
+      },
+      "PrivacyDeleteRequest": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "confirm",
+          "reason"
+        ]
+      }
+    },
+    "parameters": {}
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Process liveness check",
+        "responses": {
+          "200": {
+            "description": "Backend process is alive"
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "PostgreSQL readiness check",
+        "responses": {
+          "200": {
+            "description": "Database reachable and ready"
+          },
+          "503": {
+            "description": "Database unreachable"
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Prometheus exposition metrics endpoint",
+        "responses": {
+          "200": {
+            "description": "Prometheus text exposition metrics"
+          }
+        }
+      }
+    },
+    "/ops/alerts": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Inspect failed background jobs, notifications, and bill parse failures",
+        "security": [
+          {
+            "operatorCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current operational alerts snapshot"
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Sign in as an operator",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in; sets httpOnly session cookie and returns CSRF token"
+          },
+          "401": {
+            "description": "Invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Login rate limit exceeded"
+          }
+        }
+      }
+    },
+    "/assets": {
+      "get": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "List masked assets with search, filters, sorting, and pagination",
+        "security": [
+          {
+            "operatorCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated masked assets"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Register a SIM or Mobile asset with duplicate & Luhn validation",
+        "security": [
+          {
+            "operatorCookie": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAssetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Asset registered"
+          },
+          "409": {
+            "description": "Duplicate number, ICCID, or IMEI"
+          }
+        }
+      }
+    },
+    "/assets/{id}/reveal": {
+      "post": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Reveal unmasked identifier and append 'Number revealed' log entry",
+        "security": [
+          {
+            "operatorCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unmasked identifier returned and logged"
+          }
+        }
+      }
+    },
+    "/s/{assetId}": {
+      "get": {
+        "tags": [
+          "QR Resolver"
+        ],
+        "summary": "Public QR resolver redirecting to code-first handover/transfer/status screens without query secrets",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "assetId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirect to employee flow with no query secrets"
+          },
+          "429": {
+            "description": "Per-IP or per-asset rate limit exceeded"
+          }
+        }
+      }
+    },
+    "/handovers": {
+      "post": {
+        "tags": [
+          "Handovers"
+        ],
+        "summary": "Open an Issue or Return handover and generate a one-time 6-digit code",
+        "security": [
+          {
+            "operatorCookie": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenHandoverRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Handover created with one-time 6-digit code"
+          }
+        }
+      }
+    },
+    "/public/handovers/verify": {
+      "post": {
+        "tags": [
+          "Handovers (Public)"
+        ],
+        "summary": "Verify 6-digit code (3 attempts max), issue 15m httpOnly cookie, and return fallback token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyHandoverCodeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verified; sets handover cookie"
+          },
+          "400": {
+            "description": "Wrong code"
+          },
+          "410": {
+            "description": "Handover expired"
+          },
+          "423": {
+            "description": "Locked after 3 wrong attempts"
+          }
+        }
+      }
+    },
+    "/public/handovers/session/submit": {
+      "post": {
+        "tags": [
+          "Handovers (Public)"
+        ],
+        "summary": "Submit verified employee details via cookie session",
+        "security": [
+          {
+            "handoverCookie": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitEmployeeHandoverRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Submitted for operator approval"
+          }
+        }
+      }
+    },
+    "/handovers/{id}/approve": {
+      "post": {
+        "tags": [
+          "Handovers"
+        ],
+        "summary": "Atomically approve handover, upsert employee, create assignment, and log action",
+        "security": [
+          {
+            "operatorCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handover approved"
+          }
+        }
+      }
+    },
+    "/employees/{id}/no-dues": {
+      "get": {
+        "tags": [
+          "Returns & Ladder"
+        ],
+        "summary": "Check employee no-dues clearance status and held items",
+        "security": [
+          {
+            "operatorCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "WAITING or RELEASED with holdings"
+          }
+        }
+      }
+    },
+    "/bills": {
+      "post": {
+        "tags": [
+          "Bills"
+        ],
+        "summary": "Upload multipart telecom bill (PDF/CSV/XLS/XLSX/ODS, max 20 MB)",
+        "security": [
+          {
+            "operatorCookie": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Bill uploaded and queued/parsed"
+          }
+        }
+      }
+    },
+    "/analytics/summary": {
+      "get": {
+        "tags": [
+          "Analytics & Reports"
+        ],
+        "summary": "Spend, idle-but-billed, and allocation summary with honest null/low-data states",
+        "security": [
+          {
+            "operatorCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "thisMonth",
+                "lastMonth",
+                "last3Months",
+                "thisYear",
+                "custom"
+              ]
+            },
+            "required": false,
+            "name": "period",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "month",
+                "department"
+              ]
+            },
+            "required": false,
+            "name": "groupBy",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "none",
+                "previous"
+              ]
+            },
+            "required": false,
+            "name": "compare",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Analytics summary metrics"
+          }
+        }
+      }
+    },
+    "/reports": {
+      "post": {
+        "tags": [
+          "Analytics & Reports"
+        ],
+        "summary": "Generate filtered PDF, XLSX, or CSV report (logs Report generated & reveal if unmasked)",
+        "security": [
+          {
+            "operatorCookie": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateReportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Binary report download"
+          }
+        }
+      }
+    },
+    "/telecom/sims/{id}/suspend": {
+      "post": {
+        "tags": [
+          "Telecom Adapter"
+        ],
+        "summary": "Draft manual Airtel suspension or call Airtel IoT API after explicit operator confirmation",
+        "security": [
+          {
+            "operatorCookie": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelecomConfirmedActionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Drafted or executed and logged"
+          }
+        }
+      }
+    },
+    "/privacy/retention": {
+      "get": {
+        "tags": [
+          "DPDP Privacy"
+        ],
+        "summary": "Read configurable DPDP Act 2023 retention settings",
+        "security": [
+          {
+            "operatorCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current retention policy"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "DPDP Privacy"
+        ],
+        "summary": "Update DPDP Act 2023 retention settings",
+        "security": [
+          {
+            "operatorCookie": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionPolicy"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Retention policy saved"
+          }
+        }
+      }
+    },
+    "/employees/{id}/privacy/export": {
+      "get": {
+        "tags": [
+          "DPDP Privacy"
+        ],
+        "summary": "Export all personal data held for a Data Principal (DPDP Act Section 11)",
+        "security": [
+          {
+            "operatorCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Structured JSON export bundle; writes audit log"
+          }
+        }
+      }
+    },
+    "/employees/{id}/privacy/delete": {
+      "post": {
+        "tags": [
+          "DPDP Privacy"
+        ],
+        "summary": "Anonymize employee personal data once institutional asset custody is cleared (DPDP Act Section 12)",
+        "security": [
+          {
+            "operatorCookie": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivacyDeleteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Personal data anonymized and audit log written"
+          },
+          "409": {
+            "description": "Employee still holds issued assets or open handovers"
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {}
+}

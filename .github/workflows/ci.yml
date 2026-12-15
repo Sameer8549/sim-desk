@@ -31,4 +31,167 @@ jobs:
         run: pnpm --filter ./frontend exec tsc --noEmit
 
       - name: Build frontend
+        env:
+          VITE_PUBLIC_APP_URL: https://simdesk.hkbk.edu
         run: pnpm --filter ./frontend build
+
+  backend:
+    name: Backend Lint, Typecheck, Migrations & Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: simdesk
+          POSTGRES_DB: simdesk
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        run: pnpm --filter @sim-desk/backend prisma:generate
+
+      - name: Lint & format check backend
+        run: |
+          pnpm --filter @sim-desk/backend lint
+          pnpm --filter @sim-desk/backend format:check
+
+      - name: Typecheck backend
+        run: pnpm --filter @sim-desk/backend typecheck
+
+      - name: Build backend
+        run: pnpm --filter @sim-desk/backend build
+
+      - name: Run migrations and seed
+        env:
+          DATABASE_URL: postgresql://simdesk@localhost:5432/simdesk
+        run: |
+          pnpm --filter @sim-desk/backend db:migrate:deploy
+          pnpm --filter @sim-desk/backend db:seed
+
+      - name: Run backend unit, PostgreSQL service & Testcontainers integration tests
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://simdesk@localhost:5432/simdesk
+          LIVE_DB_TEST: "true"
+          RUN_TESTCONTAINERS: "true"
+        run: pnpm --filter @sim-desk/backend test
+
+  e2e:
+    name: Playwright Dual-Context E2E
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: simdesk
+          POSTGRES_DB: simdesk
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma Client & build backend
+        run: |
+          pnpm --filter @sim-desk/backend prisma:generate
+          pnpm --filter @sim-desk/backend build
+
+      - name: Build frontend
+        env:
+          VITE_PUBLIC_APP_URL: http://127.0.0.1:8443
+        run: pnpm --filter ./frontend build
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter ./frontend exec playwright install chromium --with-deps
+
+      - name: Generate ephemeral E2E operator credentials
+        run: |
+          PASS=$(node -e "console.log(require('node:crypto').randomBytes(16).toString('hex'))")
+          echo "::add-mask::$PASS"
+          echo "E2E_OPERATOR_EMAIL=e2e.operator@hkbk.edu.in" >> "$GITHUB_ENV"
+          echo "E2E_OPERATOR_PASSWORD=$PASS" >> "$GITHUB_ENV"
+
+      - name: Migrate, seed & create E2E operator
+        env:
+          DATABASE_URL: postgresql://simdesk@localhost:5432/simdesk
+        run: |
+          pnpm --filter @sim-desk/backend db:migrate:deploy
+          pnpm --filter @sim-desk/backend db:seed
+          pnpm --filter @sim-desk/backend user:create --email "$E2E_OPERATOR_EMAIL" --name "E2E Operator" --password "$E2E_OPERATOR_PASSWORD"
+
+      - name: Run Playwright E2E (operator + employee contexts)
+        env:
+          DATABASE_URL: postgresql://simdesk@localhost:5432/simdesk
+          PUBLIC_APP_URL: http://127.0.0.1:8443
+        run: pnpm --filter ./frontend test:e2e
+
+      - name: Upload Playwright artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          retention-days: 7
+
+  docker:
+    name: Production Docker Builds
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build api production image
+        run: docker build -f backend/Dockerfile -t simdesk-api:ci .
+
+      - name: Build frontend production image
+        run: docker build -f frontend/Dockerfile --build-arg VITE_PUBLIC_APP_URL=https://simdesk.hkbk.edu -t simdesk-frontend:ci .
