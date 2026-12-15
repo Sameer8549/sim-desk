@@ -82,9 +82,9 @@ test.describe("QR short-link /s/:assetId mobile & desktop matrix", () => {
     await expect(mobPage.getByText("SIM-0000")).toHaveCount(0);
 
     // Check required meta tags on employee arrival page
-    await expect(mobPage.locator('meta[name="viewport"]')).toHaveAttribute("content", /width=device-width/);
-    await expect(mobPage.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#ffe500");
-    await expect(mobPage.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
+    await expect(mobPage.locator('meta[name="viewport"]').first()).toHaveAttribute("content", /width=device-width/);
+    await expect(mobPage.locator('meta[name="theme-color"]').first()).toHaveAttribute("content", "#ffe500");
+    await expect(mobPage.locator('meta[name="robots"]').first()).toHaveAttribute("content", /noindex/);
 
     // Register primary SIM for None -> Issue Open (SSE Scanned + Cookie Auth) -> Completed -> Return Open -> Transfer Release/Receive
     const issueAssetId = await registerSim(opPage, suffixIssue);
