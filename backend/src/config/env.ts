@@ -35,6 +35,11 @@ const envSchema = z.object({
   WEBHOOK_BASE_URL: z.string().url().optional(),
   UPLOAD_DIR: z.string().min(1).default("./uploads"),
   ENABLE_BILL_OCR: z.enum(["true", "false"]).default("false"),
+  TELECOM_PROVIDER: z.enum(["manual", "airtel"]).default("manual"),
+  AIRTEL_API_BASE_URL: z.string().optional(),
+  AIRTEL_CLIENT_ID: z.string().optional(),
+  AIRTEL_CLIENT_SECRET: z.string().optional(),
+  AIRTEL_ACCOUNT_ID: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
