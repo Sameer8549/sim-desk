@@ -62,10 +62,10 @@ describe.skipIf(!runLive)(
       });
 
       try {
-        // Seed two compared bills in PostgreSQL for 2026-10 and 2026-11
+        // Seed two compared bills in PostgreSQL for isolated test months 2025-04 and 2025-05
         for (const [month, amount] of [
-          ["2026-10", 399],
-          ["2026-11", 598],
+          ["2025-04", 399],
+          ["2025-05", 598],
         ] as const) {
           const bill = await prisma.bill.create({
             data: {
@@ -95,7 +95,7 @@ describe.skipIf(!runLive)(
 
         const sum = await app.inject({
           method: "GET",
-          url: "/analytics/summary?period=custom&from=2026-11&to=2026-11&compare=previous",
+          url: "/analytics/summary?period=custom&from=2025-05&to=2025-05&compare=previous",
           headers: { cookie },
         });
         expect(sum.statusCode).toBe(200);
@@ -127,7 +127,7 @@ describe.skipIf(!runLive)(
           payload: {
             report: "Monthly bill comparison",
             groupBy: "month",
-            range: { from: "2026-10", to: "2026-11" },
+            range: { from: "2025-04", to: "2025-05" },
             format: "xlsx",
           },
         });
