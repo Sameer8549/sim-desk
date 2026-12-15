@@ -221,38 +221,42 @@ function createInMemoryPrisma() {
         where,
       }: {
         where?: {
-          type?: string;
-          status?: string;
-          OR?: Array<Record<string, unknown>>;
+          AND?: Array<{
+            OR?: Array<Record<string, unknown>>;
+            type?: string;
+            status?: string;
+          }>;
         };
       } = {}) => {
+        const andList = where?.AND ?? [];
         return assets.filter((a) => {
-          if (where?.type && a.type !== where.type) return false;
-          if (where?.status && a.status !== where.status) return false;
-          if (where?.OR) {
-            const firstOr = where.OR[0] as { id?: { contains?: string } } | undefined;
-            const q = firstOr?.id?.contains?.toLowerCase() ?? "";
-            if (q) {
-              const hay = [
-                a.id,
-                a.number,
-                a.iccid,
-                a.imei,
-                a.device,
-                a.operator,
-                a.plan,
-                a.department,
-                a.holder?.name,
-              ]
-                .filter(Boolean)
-                .join(" ")
-                .toLowerCase();
-              if (!hay.includes(q)) return false;
+          for (const cond of andList) {
+            if (cond.OR) {
+              const firstOr = cond.OR[0] as { id?: { contains?: string } } | undefined;
+              const q = firstOr?.id?.contains?.toLowerCase() ?? "";
+              if (q) {
+                const hay = [
+                  a.id,
+                  a.number,
+                  a.iccid,
+                  a.imei,
+                  a.device,
+                  a.operator,
+                  a.plan,
+                  a.department,
+                  a.holder?.name,
+                ]
+                  .filter(Boolean)
+                  .join(" ")
+                  .toLowerCase();
+                if (!hay.includes(q)) return false;
+              }
             }
           }
           return true;
         });
       },
+      count: async () => assets.length,
       findUnique: async ({ where }: { where: { id: string } }) =>
         assets.find((a) => a.id === where.id) ?? null,
     },
@@ -284,6 +288,8 @@ function createInMemoryPrisma() {
       },
     },
     activityLog: {
+      findMany: async ({ where }: { where?: { assetId?: string } } = {}) =>
+        activityLogs.filter((l) => (where?.assetId ? l.assetId === where.assetId : true)),
       create: async ({
         data,
       }: {
