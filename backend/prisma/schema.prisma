@@ -289,6 +289,17 @@ model ActivityLog {
   @@index([action])
 }
 
+model ScanEvent {
+  id      String   @id @default(cuid())
+  ts      DateTime @default(now())
+  assetId String
+  outcome String
+  ipHash  String
+
+  @@index([ts])
+  @@index([assetId])
+}
+
 model Bill {
   id            String     @id @default(cuid())
   month         String

@@ -15,6 +15,7 @@ import type { Env } from "../config/env.js";
 import { expireStaleHandovers } from "../jobs/handover-expiry.js";
 import { generate128BitToken, hashHandoverCode } from "../lib/crypto.js";
 import { formatSseFrame, type HandoverEventBus } from "../lib/events.js";
+import { readHandoverTokenFromCookie } from "../lib/handover-session.js";
 import { maskAssetResponse, maskNumber } from "../lib/masking.js";
 import { makeRequireOperator, requireCsrf } from "../lib/session-guard.js";
 
@@ -1015,9 +1016,8 @@ export async function registerHandoverRoutes(
     },
   );
 
-  // Public employee endpoints
-  app.get("/public/handovers/:token", async (request, reply) => {
-    const { token } = tokenParamSchema.parse(request.params);
+  // Public employee endpoints (cookie session + URL token fallback)
+  const getPublicHandoverByToken = async (token: string, reply: FastifyReply) => {
     const handover = await prisma.handover.findUnique({
       where: { token },
       include: {
@@ -1025,6 +1025,7 @@ export async function registerHandoverRoutes(
           include: { holder: { select: HOLDER_SELECT } },
         },
         releaseForTransfer: { select: { id: true } },
+        receiveForTransfer: { select: { id: true } },
       },
     });
 
@@ -1058,12 +1059,17 @@ export async function registerHandoverRoutes(
     }
 
     const defaultDueDate = new Date(Date.now() + env.DEFAULT_DUE_DAYS * DAY_MS).toISOString();
+    const transferRole = handover.releaseForTransfer
+      ? "release"
+      : handover.receiveForTransfer
+        ? "receive"
+        : undefined;
 
     return reply.status(200).send({
       token: handover.token,
       assetId: handover.assetId,
       kind: handover.kind,
-      transferRole: handover.releaseForTransfer ? "release" : undefined,
+      ...(transferRole ? { transferRole } : {}),
       state,
       createdAt: handover.createdAt.toISOString(),
       expiresAt: handover.expiresAt.toISOString(),
@@ -1072,7 +1078,181 @@ export async function registerHandoverRoutes(
       defaultDueDate,
       asset: maskAssetResponse(handover.asset),
     });
+  };
+
+  app.get("/public/handovers/session", async (request, reply) => {
+    const token = readHandoverTokenFromCookie(request, env);
+    if (!token) {
+      return reply.status(401).send({ error: "Handover session missing or expired" });
+    }
+    return getPublicHandoverByToken(token, reply);
   });
+
+  app.get("/public/handovers/:token", async (request, reply) => {
+    const { token } = tokenParamSchema.parse(request.params);
+    return getPublicHandoverByToken(token, reply);
+  });
+
+  const submitPublicHandoverByToken = async (token: string, body: unknown, reply: FastifyReply) => {
+    const now = new Date();
+
+    const handover = await prisma.handover.findUnique({
+      where: { token },
+      include: {
+        releaseForTransfer: {
+          include: { fromEmployee: true },
+        },
+        receiveForTransfer: true,
+      },
+    });
+
+    if (!handover) {
+      return reply.status(404).send({ error: "Handover not found" });
+    }
+
+    if (handover.state === HandoverState.LOCKED) {
+      return reply.status(423).send({ error: "Handover is locked." });
+    }
+
+    if (
+      handover.expiresAt.getTime() <= now.getTime() &&
+      (handover.state === HandoverState.WAITING ||
+        handover.state === HandoverState.SCANNED ||
+        handover.state === HandoverState.FILLED)
+    ) {
+      await prisma.handover.updateMany({
+        where: {
+          id: handover.id,
+          state: { in: [HandoverState.WAITING, HandoverState.SCANNED, HandoverState.FILLED] },
+        },
+        data: { state: HandoverState.EXPIRED },
+      });
+      eventBus.emit({
+        event: "handover.expired",
+        token: handover.token,
+        assetId: handover.assetId,
+        kind: handover.kind,
+        state: HandoverState.EXPIRED,
+        expiresAt: handover.expiresAt.toISOString(),
+      });
+      return reply.status(410).send({ error: "Handover has expired." });
+    }
+
+    if (handover.state === HandoverState.EXPIRED) {
+      return reply.status(410).send({ error: "Handover has expired." });
+    }
+
+    const isRelease = Boolean(handover.releaseForTransfer);
+    const releaseParsed = isRelease ? submitReleaseBodySchema.safeParse(body) : null;
+    const empParsed =
+      releaseParsed && releaseParsed.success ? null : submitEmployeeBodySchema.parse(body);
+
+    const submissionFields =
+      releaseParsed?.success && handover.releaseForTransfer
+        ? {
+            submittedName: handover.releaseForTransfer.fromEmployee.name,
+            submittedEmployeeId: handover.releaseForTransfer.fromEmployee.employeeId,
+            submittedDepartment: handover.releaseForTransfer.fromEmployee.department,
+            submittedDesignation: handover.releaseForTransfer.fromEmployee.designation,
+            submittedMobile: handover.releaseForTransfer.fromEmployee.mobile,
+          }
+        : {
+            submittedName: empParsed!.name,
+            submittedEmployeeId: empParsed!.employeeId,
+            submittedDepartment: empParsed!.department,
+            submittedDesignation: empParsed!.designation ?? null,
+            submittedMobile: empParsed!.mobile,
+          };
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.handover.updateMany({
+        where: {
+          id: handover.id,
+          state: { in: [HandoverState.WAITING, HandoverState.SCANNED] },
+          expiresAt: { gt: now },
+        },
+        data: {
+          state: HandoverState.FILLED,
+          submittedAt: now,
+          ...submissionFields,
+        },
+      });
+
+      if (claimed.count === 0) {
+        return { ok: false as const };
+      }
+
+      if (handover.batchId) {
+        await tx.handoverBatch.update({
+          where: { id: handover.batchId },
+          data: {
+            state: HandoverState.FILLED,
+            submittedAt: now,
+            ...submissionFields,
+          },
+        });
+        await tx.handoverItem.updateMany({
+          where: { batchId: handover.batchId },
+          data: { state: HandoverState.FILLED },
+        });
+      }
+
+      if (handover.releaseForTransfer) {
+        await tx.transferSession.update({
+          where: { id: handover.releaseForTransfer.id },
+          data: { state: TransferState.RECEIVE_PENDING },
+        });
+      }
+      if (handover.receiveForTransfer) {
+        await tx.transferSession.update({
+          where: { id: handover.receiveForTransfer.id },
+          data: { state: TransferState.READY_FOR_APPROVAL },
+        });
+      }
+
+      return { ok: true as const };
+    });
+
+    if (!updated.ok) {
+      return reply
+        .status(409)
+        .send({ error: "Handover was already submitted or is no longer open." });
+    }
+
+    eventBus.emit({
+      event: "handover.submitted",
+      token: handover.token,
+      assetId: handover.assetId,
+      kind: handover.kind,
+      state: HandoverState.FILLED,
+      expiresAt: handover.expiresAt.toISOString(),
+    });
+
+    return reply.status(200).send({
+      ok: true,
+      state: HandoverState.FILLED,
+      submittedAt: now.toISOString(),
+    });
+  };
+
+  app.post(
+    "/public/handovers/session/submit",
+    {
+      config: {
+        rateLimit: {
+          max: env.LOGIN_RATE_LIMIT_MAX * 2,
+          timeWindow: env.LOGIN_RATE_LIMIT_WINDOW_MS,
+        },
+      },
+    },
+    async (request, reply) => {
+      const token = readHandoverTokenFromCookie(request, env);
+      if (!token) {
+        return reply.status(401).send({ error: "Handover session missing or expired" });
+      }
+      return submitPublicHandoverByToken(token, request.body, reply);
+    },
+  );
 
   app.post(
     "/public/handovers/:token/submit",
@@ -1086,147 +1266,7 @@ export async function registerHandoverRoutes(
     },
     async (request, reply) => {
       const { token } = tokenParamSchema.parse(request.params);
-      const now = new Date();
-
-      const handover = await prisma.handover.findUnique({
-        where: { token },
-        include: {
-          releaseForTransfer: {
-            include: { fromEmployee: true },
-          },
-          receiveForTransfer: true,
-        },
-      });
-
-      if (!handover) {
-        return reply.status(404).send({ error: "Handover not found" });
-      }
-
-      if (handover.state === HandoverState.LOCKED) {
-        return reply.status(423).send({ error: "Handover is locked." });
-      }
-
-      if (
-        handover.expiresAt.getTime() <= now.getTime() &&
-        (handover.state === HandoverState.WAITING ||
-          handover.state === HandoverState.SCANNED ||
-          handover.state === HandoverState.FILLED)
-      ) {
-        await prisma.handover.updateMany({
-          where: {
-            id: handover.id,
-            state: { in: [HandoverState.WAITING, HandoverState.SCANNED, HandoverState.FILLED] },
-          },
-          data: { state: HandoverState.EXPIRED },
-        });
-        eventBus.emit({
-          event: "handover.expired",
-          token: handover.token,
-          assetId: handover.assetId,
-          kind: handover.kind,
-          state: HandoverState.EXPIRED,
-          expiresAt: handover.expiresAt.toISOString(),
-        });
-        return reply.status(410).send({ error: "Handover has expired." });
-      }
-
-      if (handover.state === HandoverState.EXPIRED) {
-        return reply.status(410).send({ error: "Handover has expired." });
-      }
-
-      const isRelease = Boolean(handover.releaseForTransfer);
-      const releaseParsed = isRelease ? submitReleaseBodySchema.safeParse(request.body) : null;
-      const empParsed =
-        releaseParsed && releaseParsed.success
-          ? null
-          : submitEmployeeBodySchema.parse(request.body);
-
-      const submissionFields =
-        releaseParsed?.success && handover.releaseForTransfer
-          ? {
-              submittedName: handover.releaseForTransfer.fromEmployee.name,
-              submittedEmployeeId: handover.releaseForTransfer.fromEmployee.employeeId,
-              submittedDepartment: handover.releaseForTransfer.fromEmployee.department,
-              submittedDesignation: handover.releaseForTransfer.fromEmployee.designation,
-              submittedMobile: handover.releaseForTransfer.fromEmployee.mobile,
-            }
-          : {
-              submittedName: empParsed!.name,
-              submittedEmployeeId: empParsed!.employeeId,
-              submittedDepartment: empParsed!.department,
-              submittedDesignation: empParsed!.designation ?? null,
-              submittedMobile: empParsed!.mobile,
-            };
-
-      const updated = await prisma.$transaction(async (tx) => {
-        const claimed = await tx.handover.updateMany({
-          where: {
-            id: handover.id,
-            state: { in: [HandoverState.WAITING, HandoverState.SCANNED] },
-            expiresAt: { gt: now },
-          },
-          data: {
-            state: HandoverState.FILLED,
-            submittedAt: now,
-            ...submissionFields,
-          },
-        });
-
-        if (claimed.count === 0) {
-          return { ok: false as const };
-        }
-
-        if (handover.batchId) {
-          await tx.handoverBatch.update({
-            where: { id: handover.batchId },
-            data: {
-              state: HandoverState.FILLED,
-              submittedAt: now,
-              ...submissionFields,
-            },
-          });
-          await tx.handoverItem.updateMany({
-            where: { batchId: handover.batchId },
-            data: { state: HandoverState.FILLED },
-          });
-        }
-
-        if (handover.releaseForTransfer) {
-          await tx.transferSession.update({
-            where: { id: handover.releaseForTransfer.id },
-            data: { state: TransferState.RECEIVE_PENDING },
-          });
-        }
-        if (handover.receiveForTransfer) {
-          await tx.transferSession.update({
-            where: { id: handover.receiveForTransfer.id },
-            data: { state: TransferState.READY_FOR_APPROVAL },
-          });
-        }
-
-        return { ok: true as const };
-      });
-
-      if (!updated.ok) {
-        return reply
-          .status(409)
-          .send({ error: "Handover was already submitted or is no longer open." });
-      }
-
-      eventBus.emit({
-        event: "handover.submitted",
-        token: handover.token,
-        assetId: handover.assetId,
-        kind: handover.kind,
-        state: HandoverState.FILLED,
-        expiresAt: handover.expiresAt.toISOString(),
-      });
-
-      return reply.status(200).send({
-        ok: true,
-        state: HandoverState.FILLED,
-        submittedAt: now.toISOString(),
-      });
+      return submitPublicHandoverByToken(token, request.body, reply);
     },
   );
 
@@ -1259,9 +1299,12 @@ export async function registerHandoverRoutes(
     },
   );
 
-  // Server-Sent Events: Public employee handover stream
-  app.get("/public/handovers/:token/events", async (request, reply) => {
-    const { token } = tokenParamSchema.parse(request.params);
+  // Server-Sent Events: Public employee handover stream (cookie session + URL token fallback)
+  const openTokenSseStream = async (
+    token: string,
+    request: { raw: { on: (event: string, cb: () => void) => void } },
+    reply: FastifyReply,
+  ) => {
     const handover = await prisma.handover.findUnique({
       where: { token },
       select: {
@@ -1306,5 +1349,18 @@ export async function registerHandoverRoutes(
       clearInterval(heartbeat);
       unsubscribe();
     });
+  };
+
+  app.get("/public/handovers/session/events", async (request, reply) => {
+    const token = readHandoverTokenFromCookie(request, env);
+    if (!token) {
+      return reply.status(401).send({ error: "Handover session missing or expired" });
+    }
+    return openTokenSseStream(token, request, reply);
+  });
+
+  app.get("/public/handovers/:token/events", async (request, reply) => {
+    const { token } = tokenParamSchema.parse(request.params);
+    return openTokenSseStream(token, request, reply);
   });
 }

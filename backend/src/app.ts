@@ -15,6 +15,7 @@ import { registerAuthRoutes, type PasswordResetLinkPayload } from "./routes/auth
 import { registerHandoverAuthRoutes } from "./routes/handovers-auth.js";
 import { registerHandoverRoutes } from "./routes/handovers.js";
 import { registerHealthRoutes } from "./routes/health.js";
+import { registerQrResolverRoutes } from "./routes/qr-resolver.js";
 
 const LOG_REDACT_PATHS = [
   "req.headers.cookie",
@@ -140,6 +141,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     await registerAssetRoutes(app, { prisma, env });
     await registerHandoverAuthRoutes(app, { prisma, env, eventBus });
     await registerHandoverRoutes(app, { prisma, env, eventBus });
+    await registerQrResolverRoutes(app, { prisma, env, eventBus });
   }
 
   return app;

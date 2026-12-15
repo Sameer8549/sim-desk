@@ -771,10 +771,40 @@ describe("assets API", () => {
       headers: { cookie },
     });
     expect(detail.statusCode).toBe(200);
-    expect(detail.json().qrUrl).toBe(
-      "http://localhost:8443/employee-arrival/index.html?a=SIM-0421",
-    );
+    expect(detail.json().qrUrl).toBe("http://localhost:8443/s/SIM-0421");
     expect(detail.json().history).toHaveLength(1);
+
+    // Custom PUBLIC_APP_URL overrides APP_URL for qrUrl and refuses localhost in production
+    const prodCustomApp = await buildApp({
+      env: parseEnv({
+        NODE_ENV: "production",
+        DATABASE_URL: "postgresql://simdesk@localhost:5432/simdesk",
+        PUBLIC_APP_URL: "https://simdesk.hkbk.edu/",
+      }),
+      prisma,
+      checkDb: async () => ({ ok: true, latencyMs: 1 }),
+    });
+    appsToClose.push(prodCustomApp);
+    const prodDetail = await prodCustomApp.inject({
+      method: "GET",
+      url: "/assets/SIM-0421",
+      headers: { cookie },
+    });
+    expect(prodDetail.statusCode).toBe(200);
+    expect(prodDetail.json().qrUrl).toBe("https://simdesk.hkbk.edu/s/SIM-0421");
+    expect(() =>
+      parseEnv({
+        NODE_ENV: "production",
+        DATABASE_URL: "postgresql://simdesk@localhost:5432/simdesk",
+      }),
+    ).toThrow(/PUBLIC_APP_URL/);
+    expect(() =>
+      parseEnv({
+        NODE_ENV: "production",
+        DATABASE_URL: "postgresql://simdesk@localhost:5432/simdesk",
+        PUBLIC_APP_URL: "http://localhost:8443",
+      }),
+    ).toThrow(/localhost/i);
 
     // GET /assets/:id/qr.png returns valid PNG binary
     const qrPng = await app.inject({
