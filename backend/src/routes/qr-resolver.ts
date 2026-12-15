@@ -226,18 +226,113 @@ export async function registerQrResolverRoutes(
         }
       }
 
-      // 2. Latest single-asset handover (Issue, Return, or Transfer)
-      const latestHandover = await prisma.handover.findFirst({
-        where: { assetId: asset.id },
-        orderBy: { createdAt: "desc" },
-      });
+      // 2. Compare latest single-asset Handover and latest HandoverBatch item (newest wins, open takes precedence)
+      const [latestHandover, latestItem] = await Promise.all([
+        prisma.handover.findFirst({
+          where: { assetId: asset.id },
+          orderBy: { createdAt: "desc" },
+        }),
+        typeof prisma.handoverItem?.findFirst === "function"
+          ? prisma.handoverItem.findFirst({
+              where: { assetId: asset.id },
+              include: { batch: true },
+              orderBy: { createdAt: "desc" },
+            })
+          : Promise.resolve(null),
+      ]);
+
+      const latestBatch = latestItem?.batch ?? null;
+      const handoverOpen =
+        Boolean(latestHandover) &&
+        (latestHandover!.state === HandoverState.WAITING ||
+          latestHandover!.state === HandoverState.SCANNED) &&
+        latestHandover!.expiresAt.getTime() > now.getTime();
+      const batchOpen =
+        Boolean(latestBatch) &&
+        (latestBatch!.state === HandoverState.WAITING ||
+          latestBatch!.state === HandoverState.SCANNED) &&
+        latestBatch!.expiresAt.getTime() > now.getTime();
+
+      const sameLinkedHandover =
+        Boolean(latestHandover?.batchId) &&
+        Boolean(latestBatch) &&
+        latestHandover!.batchId === latestBatch!.id;
+      const preferBatch =
+        !sameLinkedHandover &&
+        (batchOpen && !handoverOpen
+          ? true
+          : handoverOpen && !batchOpen
+            ? false
+            : Boolean(latestBatch) &&
+              (!latestHandover ||
+                latestBatch!.createdAt.getTime() > latestHandover.createdAt.getTime()));
+
+      if (preferBatch && latestBatch) {
+        if (batchOpen) {
+          if (latestBatch.state === HandoverState.WAITING) {
+            await prisma.$transaction(async (tx) => {
+              await tx.handoverBatch.updateMany({
+                where: { id: latestBatch.id, state: HandoverState.WAITING },
+                data: { state: HandoverState.SCANNED },
+              });
+              await tx.handoverItem.updateMany({
+                where: { batchId: latestBatch.id, state: HandoverState.WAITING },
+                data: { state: HandoverState.SCANNED },
+              });
+            });
+            eventBus.emit({
+              event: "handover.scanned",
+              token: latestBatch.token,
+              assetId: asset.id,
+              kind: latestBatch.kind,
+              state: HandoverState.SCANNED,
+              expiresAt: latestBatch.expiresAt.toISOString(),
+            });
+          }
+          if (latestBatch.kind === HandoverKind.RETURN) {
+            await logScanEvent(asset.id, "RETURN_OPEN", request.ip);
+            return reply.redirect(
+              `${base}/employee-return-transfer/index.html?a=${encodedId}&flow=return`,
+              302,
+            );
+          }
+          await logScanEvent(asset.id, "ISSUE_OPEN", request.ip);
+          return reply.redirect(`${base}/employee-arrival/index.html?a=${encodedId}`, 302);
+        }
+        if (
+          latestBatch.state === HandoverState.EXPIRED ||
+          ((latestBatch.state === HandoverState.WAITING ||
+            latestBatch.state === HandoverState.SCANNED ||
+            latestBatch.state === HandoverState.FILLED) &&
+            latestBatch.expiresAt.getTime() <= now.getTime())
+        ) {
+          await logScanEvent(asset.id, "EXPIRED", request.ip);
+          return reply.redirect(
+            `${base}/employee-arrival/index.html?a=${encodedId}&state=expired`,
+            302,
+          );
+        }
+        if (latestBatch.state === HandoverState.LOCKED) {
+          await logScanEvent(asset.id, "LOCKED", request.ip);
+          return reply.redirect(
+            `${base}/employee-arrival/index.html?a=${encodedId}&state=locked`,
+            302,
+          );
+        }
+        if (
+          latestBatch.state === HandoverState.FILLED ||
+          latestBatch.state === HandoverState.APPROVED
+        ) {
+          await logScanEvent(asset.id, "COMPLETED", request.ip);
+          return reply.redirect(
+            `${base}/employee-arrival/index.html?a=${encodedId}&state=completed`,
+            302,
+          );
+        }
+      }
 
       if (latestHandover) {
-        if (
-          (latestHandover.state === HandoverState.WAITING ||
-            latestHandover.state === HandoverState.SCANNED) &&
-          latestHandover.expiresAt.getTime() > now.getTime()
-        ) {
+        if (handoverOpen) {
           await markScanned(latestHandover);
           if (latestHandover.kind === HandoverKind.RETURN) {
             await logScanEvent(asset.id, "RETURN_OPEN", request.ip);
