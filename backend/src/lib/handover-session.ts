@@ -77,6 +77,7 @@ export function setHandoverSessionCookie(reply: FastifyReply, token: string, env
     sameSite: "lax",
     secure: isCookieSecure(env),
     maxAge: HANDOVER_COOKIE_TTL_SECONDS,
+    ...(env.COOKIE_DOMAIN ? { domain: env.COOKIE_DOMAIN } : {}),
   });
 }
 

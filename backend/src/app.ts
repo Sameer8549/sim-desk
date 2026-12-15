@@ -11,6 +11,8 @@ import type { Env } from "./config/env.js";
 import type { DbHealthResult } from "./db/prisma.js";
 import type { OcrExtractFn } from "./bills/parser.js";
 import { HandoverEventBus } from "./lib/events.js";
+import { MetricsRegistry } from "./lib/metrics.js";
+import { generateOpenApiDocument } from "./openapi/registry.js";
 import {
   createNotificationProvider,
   type NotificationProvider,
@@ -26,6 +28,8 @@ import { registerHandoverAuthRoutes } from "./routes/handovers-auth.js";
 import { registerHandoverRoutes } from "./routes/handovers.js";
 import { registerHealthRoutes } from "./routes/health.js";
 import { registerNotificationRoutes } from "./routes/notifications.js";
+import { registerOpsRoutes } from "./routes/ops.js";
+import { registerPrivacyRoutes } from "./routes/privacy.js";
 import { registerPublicEmployeeRoutes } from "./routes/public-employee.js";
 import { registerQrResolverRoutes } from "./routes/qr-resolver.js";
 import { registerReportRoutes } from "./routes/reports.js";
@@ -43,6 +47,9 @@ const LOG_REDACT_PATHS = [
   "req.body.newPassword",
   "req.body.token",
   "req.body.code",
+  "req.body.name",
+  "req.body.employeeId",
+  "req.body.designation",
   "req.body.email",
   "req.body.mobile",
   "req.body.number",
@@ -50,6 +57,11 @@ const LOG_REDACT_PATHS = [
   "req.body.iccid",
   "*.password",
   "*.passwordHash",
+  "*.name",
+  "*.employeeId",
+  "*.submittedName",
+  "*.submittedMobile",
+  "*.submittedDesignation",
   "*.email",
   "*.mobile",
   "*.number",
@@ -64,6 +76,7 @@ export interface BuildAppOptions {
   checkDb: () => Promise<DbHealthResult>;
   prisma?: PrismaClient;
   eventBus?: HandoverEventBus;
+  metrics?: MetricsRegistry;
   notificationProvider?: NotificationProvider;
   notificationService?: NotificationService;
   telecomProvider?: TelecomProvider;
@@ -79,6 +92,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const { env, checkDb, prisma, onPasswordResetLink, logStream, billOcrExtract, onQueueParseBill } =
     options;
   const eventBus = options.eventBus ?? new HandoverEventBus();
+  const metrics = options.metrics ?? new MetricsRegistry();
 
   const loggerEnabled = options.logger ?? env.NODE_ENV !== "test";
   const loggerConfig = loggerEnabled
@@ -107,6 +121,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.addHook("onSend", async (request, reply) => {
     reply.header("x-request-id", request.id);
+  });
+
+  app.addHook("onResponse", async (_request, reply) => {
+    metrics.recordRequest(reply.statusCode, reply.elapsedTime);
   });
 
   await app.register(helmet, {
@@ -160,6 +178,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   await registerHealthRoutes(app, { checkDb });
+  await registerOpsRoutes(app, { prisma, metrics });
+  app.get("/openapi.json", async () => generateOpenApiDocument());
 
   if (prisma) {
     const provider = options.notificationProvider ?? createNotificationProvider(env);
@@ -174,6 +194,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     await registerAnalyticsRoutes(app, { prisma });
     await registerReportRoutes(app, { prisma });
     await registerEmployeeRoutes(app, { prisma });
+    await registerPrivacyRoutes(app, { prisma });
     await registerPublicEmployeeRoutes(app, { prisma, env, eventBus });
     await registerHandoverAuthRoutes(app, { prisma, env, eventBus });
     await registerHandoverRoutes(app, { prisma, env, eventBus });

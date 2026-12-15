@@ -26,6 +26,10 @@ COPY --from=prod-deps /app/backend/node_modules ./backend/node_modules
 COPY --from=build /app/backend/package.json ./backend/package.json
 COPY --from=build /app/backend/prisma ./backend/prisma
 COPY --from=build /app/backend/dist ./backend/dist
+RUN mkdir -p /app/backend/uploads && chown -R node:node /app/backend
+USER node
 WORKDIR /app/backend
 EXPOSE 3001
+HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=5 \
+  CMD node -e "fetch('http://127.0.0.1:3001/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node dist/scripts/run-seed.js && node dist/server.js"]

@@ -30,6 +30,11 @@ services:
       PORT: 3001
       DATABASE_URL: ${DATABASE_URL:-postgresql://simdesk@postgres:5432/simdesk}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8443}
+      APP_URL: ${APP_URL:-http://localhost:8443}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:8443}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      NOTIFY_PROVIDER: ${NOTIFY_PROVIDER:-console}
+      TELECOM_PROVIDER: ${TELECOM_PROVIDER:-manual}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     ports:
       - "${BACKEND_PORT:-3001}:3001"
@@ -60,6 +65,8 @@ services:
     environment:
       PORT: 8443
       FIGMA_DEV_SERVER_HOST: 0.0.0.0
+      VITE_DEV_PROXY_TARGET: http://api:3001
+      VITE_PUBLIC_APP_URL: ${VITE_PUBLIC_APP_URL:-http://localhost:8443}
     ports:
       - "${FRONTEND_PORT:-8443}:8443"
     command: >

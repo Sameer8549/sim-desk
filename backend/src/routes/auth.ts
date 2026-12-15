@@ -110,6 +110,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDe
         sameSite: "lax",
         path: "/",
         expires: expiresAt,
+        ...(env.COOKIE_DOMAIN ? { domain: env.COOKIE_DOMAIN } : {}),
       });
 
       return reply.status(200).send({
@@ -159,6 +160,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDe
         secure: secureCookie,
         sameSite: "lax",
         path: "/",
+        ...(env.COOKIE_DOMAIN ? { domain: env.COOKIE_DOMAIN } : {}),
       });
 
       return reply.status(200).send({ ok: true });

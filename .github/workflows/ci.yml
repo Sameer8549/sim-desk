@@ -93,11 +93,12 @@ jobs:
           pnpm --filter @sim-desk/backend db:migrate:deploy
           pnpm --filter @sim-desk/backend db:seed
 
-      - name: Run backend unit and PostgreSQL trigger tests
+      - name: Run backend unit, PostgreSQL service & Testcontainers integration tests
         env:
           NODE_ENV: test
           DATABASE_URL: postgresql://simdesk@localhost:5432/simdesk
           LIVE_DB_TEST: "true"
+          RUN_TESTCONTAINERS: "true"
         run: pnpm --filter @sim-desk/backend test
 
   e2e:
@@ -180,3 +181,17 @@ jobs:
             frontend/playwright-report
             frontend/test-results
           retention-days: 7
+
+  docker:
+    name: Production Docker Builds
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build api production image
+        run: docker build -f backend/Dockerfile -t simdesk-api:ci .
+
+      - name: Build frontend production image
+        run: docker build -f frontend/Dockerfile --build-arg VITE_PUBLIC_APP_URL=https://simdesk.hkbk.edu -t simdesk-frontend:ci .

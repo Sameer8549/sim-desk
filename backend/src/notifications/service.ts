@@ -159,6 +159,10 @@ export class NotificationService {
     private readonly prisma: PrismaClient,
     private readonly provider: NotificationProvider,
     private readonly defaultTimeZone = "Asia/Kolkata",
+    private readonly onNotificationFailed?: (info: {
+      template: string;
+      error: string;
+    }) => void | Promise<void>,
   ) {}
 
   /**
@@ -329,6 +333,12 @@ export class NotificationService {
         },
       });
     });
+
+    if (this.onNotificationFailed) {
+      await Promise.resolve(
+        this.onNotificationFailed({ template: args.template, error: sanitized }),
+      ).catch(() => undefined);
+    }
 
     return {
       status: "FAILED",
