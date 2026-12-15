@@ -196,9 +196,9 @@ function TransferStepFlow({
   } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const loadHandover = useCallback(async () => {
+  const loadHandover = useCallback(async (silent = false) => {
     setError("");
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const endpoint = token
         ? `/public/handovers/${encodeURIComponent(token)}`
@@ -211,7 +211,7 @@ function TransferStepFlow({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load transfer.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [token]);
 
@@ -387,9 +387,9 @@ function BatchReturnFlow({ token }: { token: string }) {
   const [items, setItems] = useState<ReturnItem[]>([]);
   const [busy, setBusy] = useState(false);
 
-  const loadBatch = useCallback(async () => {
+  const loadBatch = useCallback(async (silent = false) => {
     setError("");
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const endpoint = token
         ? `/public/returns/${encodeURIComponent(token)}`
@@ -427,7 +427,7 @@ function BatchReturnFlow({ token }: { token: string }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load return details.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [token]);
 
@@ -442,7 +442,7 @@ function BatchReturnFlow({ token }: { token: string }) {
     useCallback(
       (payload) => {
         if (payload.state) setBatchState(payload.state);
-        void loadBatch();
+        void loadBatch(true);
       },
       [loadBatch],
     ),

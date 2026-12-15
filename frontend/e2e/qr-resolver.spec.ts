@@ -226,7 +226,7 @@ test.describe("QR short-link /s/:assetId mobile & desktop matrix", () => {
       }
       await mobPage.getByRole("button", { name: "Verify code" }).click();
       if (attempt < 2) {
-        await expect(mobPage.getByRole("alert")).toContainText("tries left");
+        await expect(mobPage.getByRole("alert")).toContainText(/(?:try|tries) left/i);
       }
     }
     await expect(mobPage.getByText(/locked/i)).toBeVisible();
