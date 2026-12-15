@@ -1,0 +1,417 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AssetType {
+  SIM
+  MOBILE
+}
+
+enum AssetStatus {
+  AVAILABLE
+  ISSUED
+  INACTIVE
+  LOST
+  DAMAGED
+}
+
+enum ReturnCondition {
+  GOOD
+  DAMAGED
+}
+
+enum HandoverKind {
+  ISSUE
+  RETURN
+  TRANSFER
+}
+
+enum HandoverState {
+  WAITING
+  SCANNED
+  FILLED
+  APPROVED
+  REJECTED
+  EXPIRED
+  CLOSED
+  LOCKED
+}
+
+enum TransferState {
+  RELEASE_PENDING
+  RECEIVE_PENDING
+  READY_FOR_APPROVAL
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum CapabilityScope {
+  EMPLOYEE_ITEMS
+  REMINDER
+  DEPT_HEAD_CONFIRM
+}
+
+enum BillStatus {
+  UPLOADED
+  PARSED
+  COMPARED
+}
+
+enum BillLineCategory {
+  MATCHED
+  UNMATCHED
+  EXCEPTION
+}
+
+enum ReminderStage {
+  DUE
+  OVERDUE_3D
+  NOT_RESPONDING_7D
+  UNRETURNED_14D
+}
+
+enum ExtensionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum NotificationChannel {
+  WHATSAPP
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+model Department {
+  id        String     @id @default(cuid())
+  name      String     @unique
+  code      String?    @unique
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  employees Employee[]
+  assets    Asset[]
+}
+
+model Employee {
+  id               String            @id @default(cuid())
+  name             String
+  employeeId       String            @unique
+  department       String
+  departmentId     String?
+  departmentRef    Department?       @relation(fields: [departmentId], references: [id])
+  designation      String?
+  mobile           String
+  optedOut         Boolean           @default(false)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  heldAssets       Asset[]           @relation("CurrentHolder")
+  assignments      Assignment[]
+  reminders        Reminder[]
+  notifications    Notification[]
+  capabilityTokens CapabilityToken[]
+  outgoingTransfers TransferSession[] @relation("TransferFromEmployee")
+
+  @@index([department])
+}
+
+model Asset {
+  id            String         @id
+  type          AssetType
+  status        AssetStatus
+  number        String?        @unique
+  iccid         String?        @unique
+  operator      String?
+  plan          String?
+  charge        Decimal?       @db.Decimal(10, 2)
+  device        String?
+  imei          String?        @unique
+  serial        String?
+  purchaseDate  String?
+  registeredAt  DateTime       @default(now())
+  department    String?
+  departmentId  String?
+  departmentRef Department?    @relation(fields: [departmentId], references: [id])
+  holderId      String?
+  holder        Employee?      @relation("CurrentHolder", fields: [holderId], references: [id])
+  issuedAt      DateTime?
+  dueDate       DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  assignments   Assignment[]
+  handovers     Handover[]
+  handoverItems HandoverItem[]
+  activityLogs  ActivityLog[]
+  billLines     BillLine[]
+  reminders     Reminder[]
+  transfers     TransferSession[]
+
+  @@index([type, status])
+  @@index([holderId])
+  @@index([department])
+}
+
+model Assignment {
+  id         String           @id @default(cuid())
+  assetId    String
+  asset      Asset            @relation(fields: [assetId], references: [id])
+  employeeId String
+  employee   Employee         @relation(fields: [employeeId], references: [id])
+  issuedAt   DateTime
+  dueDate    DateTime?
+  returnedAt DateTime?
+  lostAt     DateTime?
+  damagedAt  DateTime?
+  condition  ReturnCondition?
+  note       String?
+  createdAt  DateTime         @default(now())
+
+  @@index([assetId, returnedAt])
+  @@index([employeeId])
+}
+
+model Handover {
+  id                   String           @id @default(cuid())
+  token                String           @unique
+  assetId              String
+  asset                Asset            @relation(fields: [assetId], references: [id])
+  kind                 HandoverKind
+  codeHash             String
+  state                HandoverState    @default(WAITING)
+  attempts             Int              @default(0)
+  createdAt            DateTime         @default(now())
+  expiresAt            DateTime
+  submittedAt          DateTime?
+  submittedName        String?
+  submittedEmployeeId  String?
+  submittedDepartment  String?
+  submittedDesignation String?
+  submittedMobile      String?
+  rejectReason         String?
+  approvedBy           String?
+  batchId              String?
+  batch                HandoverBatch?   @relation(fields: [batchId], references: [id])
+  releaseForTransfer   TransferSession? @relation("TransferRelease")
+  receiveForTransfer   TransferSession? @relation("TransferReceive")
+
+  @@index([assetId, state])
+  @@index([expiresAt])
+}
+
+model HandoverBatch {
+  id                   String         @id @default(cuid())
+  token                String         @unique
+  kind                 HandoverKind
+  codeHash             String
+  state                HandoverState  @default(WAITING)
+  attempts             Int            @default(0)
+  createdAt            DateTime       @default(now())
+  expiresAt            DateTime
+  submittedAt          DateTime?
+  submittedName        String?
+  submittedEmployeeId  String?
+  submittedDepartment  String?
+  submittedDesignation String?
+  submittedMobile      String?
+  rejectReason         String?
+  approvedBy           String?
+  items                HandoverItem[]
+  handovers            Handover[]
+}
+
+model HandoverItem {
+  id         String           @id @default(cuid())
+  batchId    String
+  batch      HandoverBatch    @relation(fields: [batchId], references: [id])
+  assetId    String
+  asset      Asset            @relation(fields: [assetId], references: [id])
+  condition  ReturnCondition?
+  damageNote String?
+  state      HandoverState    @default(WAITING)
+  createdAt  DateTime         @default(now())
+
+  @@unique([batchId, assetId])
+}
+
+model TransferSession {
+  id                String        @id @default(cuid())
+  assetId           String
+  asset             Asset         @relation(fields: [assetId], references: [id])
+  fromEmployeeId    String
+  fromEmployee      Employee      @relation("TransferFromEmployee", fields: [fromEmployeeId], references: [id])
+  releaseHandoverId String        @unique
+  releaseHandover   Handover      @relation("TransferRelease", fields: [releaseHandoverId], references: [id])
+  receiveHandoverId String        @unique
+  receiveHandover   Handover      @relation("TransferReceive", fields: [receiveHandoverId], references: [id])
+  state             TransferState @default(RELEASE_PENDING)
+  approvedBy        String?
+  approvedAt        DateTime?
+  createdAt         DateTime      @default(now())
+}
+
+model CapabilityToken {
+  id         String          @id @default(cuid())
+  tokenHash  String          @unique
+  scope      CapabilityScope
+  employeeId String?
+  employee   Employee?       @relation(fields: [employeeId], references: [id])
+  reminderId String?
+  assetId    String?
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  usedAt     DateTime?
+  createdAt  DateTime        @default(now())
+
+  @@index([employeeId, scope])
+}
+
+model ActivityLog {
+  id       String   @id @default(cuid())
+  ts       DateTime @default(now())
+  action   String
+  assetId  String?
+  asset    Asset?   @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  assetRef String   @default("—")
+  details  String
+  actor    String
+
+  @@index([ts])
+  @@index([assetId])
+  @@index([action])
+}
+
+model Bill {
+  id            String     @id @default(cuid())
+  month         String
+  provider      String?
+  fileName      String
+  status        BillStatus @default(UPLOADED)
+  totalBilled   Decimal    @default(0) @db.Decimal(12, 2)
+  totalExpected Decimal    @default(0) @db.Decimal(12, 2)
+  lineCount     Int        @default(0)
+  uploadedAt    DateTime   @default(now())
+  lines         BillLine[]
+
+  @@index([month])
+}
+
+model BillLine {
+  id             String           @id @default(cuid())
+  billId         String
+  bill           Bill             @relation(fields: [billId], references: [id])
+  lineNumber     Int
+  rawNumber      String
+  assetId        String?
+  asset          Asset?           @relation(fields: [assetId], references: [id])
+  billedAmount   Decimal          @db.Decimal(10, 2)
+  expectedAmount Decimal          @default(0) @db.Decimal(10, 2)
+  category       BillLineCategory
+  reason         String?
+  uncertain      Boolean          @default(false)
+  verified       Boolean          @default(false)
+  verifiedAt     DateTime?
+
+  @@index([billId, category])
+}
+
+model ColumnMapping {
+  id           String   @id @default(cuid())
+  provider     String   @unique
+  numberColumn String
+  amountColumn String
+  planColumn   String?
+  taxColumn    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Reminder {
+  id                     String           @id @default(cuid())
+  assetId                String
+  asset                  Asset            @relation(fields: [assetId], references: [id])
+  employeeId             String
+  employee               Employee         @relation(fields: [employeeId], references: [id])
+  stage                  ReminderStage
+  dueDate                DateTime
+  sentAt                 DateTime?
+  extensionRequestedDate String?
+  extensionReason        String?
+  extensionStatus        ExtensionStatus?
+  createdAt              DateTime         @default(now())
+
+  @@index([assetId, stage])
+  @@index([employeeId])
+}
+
+model Notification {
+  id         String              @id @default(cuid())
+  employeeId String?
+  employee   Employee?           @relation(fields: [employeeId], references: [id])
+  channel    NotificationChannel @default(WHATSAPP)
+  template   String
+  payload    Json
+  status     NotificationStatus  @default(PENDING)
+  error      String?
+  sentAt     DateTime?
+  createdAt  DateTime            @default(now())
+
+  @@index([status, createdAt])
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model IdSequence {
+  prefix    String   @id
+  lastVal   Int      @default(0)
+  updatedAt DateTime @updatedAt
+}
+
+model Operator {
+  id           String               @id @default(cuid())
+  email        String               @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+  sessions     OperatorSession[]
+  resetTokens  PasswordResetToken[]
+}
+
+model OperatorSession {
+  id         String    @id @default(cuid())
+  tokenHash  String    @unique
+  csrfToken  String
+  operatorId String
+  operator   Operator  @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([operatorId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id         String    @id @default(cuid())
+  tokenHash  String    @unique
+  operatorId String
+  operator   Operator  @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([operatorId])
+}

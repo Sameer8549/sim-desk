@@ -1,0 +1,106 @@
+import { HandoverState, type PrismaClient } from "@prisma/client";
+import { PgBoss } from "pg-boss";
+import type { HandoverEventBus } from "../lib/events.js";
+
+export const EXPIRE_HANDOVERS_QUEUE = "expire-handovers";
+
+/**
+ * Finds all open handovers whose expiresAt has passed and transitions them to EXPIRED,
+ * emitting SSE notifications for each expired handover.
+ */
+export async function expireStaleHandovers(
+  prisma: PrismaClient,
+  eventBus?: HandoverEventBus,
+): Promise<number> {
+  const now = new Date();
+  const stale = await prisma.handover.findMany({
+    where: {
+      state: { in: [HandoverState.WAITING, HandoverState.SCANNED, HandoverState.FILLED] },
+      expiresAt: { lte: now },
+    },
+    select: {
+      id: true,
+      token: true,
+      assetId: true,
+      kind: true,
+      expiresAt: true,
+      batchId: true,
+    },
+  });
+
+  if (stale.length === 0) {
+    return 0;
+  }
+
+  const ids = stale.map((h) => h.id);
+  const batchIds = stale.map((h) => h.batchId).filter((id): id is string => Boolean(id));
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const res = await tx.handover.updateMany({
+      where: {
+        id: { in: ids },
+        state: { in: [HandoverState.WAITING, HandoverState.SCANNED, HandoverState.FILLED] },
+        expiresAt: { lte: now },
+      },
+      data: { state: HandoverState.EXPIRED },
+    });
+
+    if (batchIds.length > 0) {
+      await tx.handoverBatch.updateMany({
+        where: {
+          id: { in: batchIds },
+          state: { in: [HandoverState.WAITING, HandoverState.SCANNED, HandoverState.FILLED] },
+          expiresAt: { lte: now },
+        },
+        data: { state: HandoverState.EXPIRED },
+      });
+
+      await tx.handoverItem.updateMany({
+        where: {
+          batchId: { in: batchIds },
+          state: { in: [HandoverState.WAITING, HandoverState.SCANNED, HandoverState.FILLED] },
+        },
+        data: { state: HandoverState.EXPIRED },
+      });
+    }
+
+    return res.count;
+  });
+
+  if (updated > 0 && eventBus) {
+    for (const h of stale) {
+      eventBus.emit({
+        event: "handover.expired",
+        token: h.token,
+        assetId: h.assetId,
+        kind: h.kind,
+        state: HandoverState.EXPIRED,
+        expiresAt: h.expiresAt.toISOString(),
+      });
+    }
+  }
+
+  return updated;
+}
+
+/** Starts the PostgreSQL-backed pg-boss job runner and schedules periodic handover expiry. */
+export async function startHandoverJobs(
+  prisma: PrismaClient,
+  databaseUrl: string,
+  eventBus?: HandoverEventBus,
+): Promise<{ boss: PgBoss; stop: () => Promise<void> }> {
+  const boss = new PgBoss(databaseUrl);
+  await boss.start();
+  await boss.createQueue(EXPIRE_HANDOVERS_QUEUE);
+  await boss.work(EXPIRE_HANDOVERS_QUEUE, async () => {
+    await expireStaleHandovers(prisma, eventBus);
+  });
+  await boss.schedule(EXPIRE_HANDOVERS_QUEUE, "* * * * *");
+
+  return {
+    boss,
+    stop: async () => {
+      await boss.stop();
+    },
+  };
+}
