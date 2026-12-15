@@ -31,6 +31,7 @@ export default defineConfig(({ mode }) => {
           analytics: path.resolve(__dirname, 'reports/analytics/index.html'),
           downloads: path.resolve(__dirname, 'reports/downloads/index.html'),
           activity: path.resolve(__dirname, 'reports/activity/index.html'),
+          login: path.resolve(__dirname, 'login/index.html'),
           prototype: path.resolve(__dirname, 'prototype/index.html'),
           employeeSystem: path.resolve(__dirname, 'employee-system/index.html'),
           employeeArrival: path.resolve(__dirname, 'employee-arrival/index.html'),
@@ -65,6 +66,13 @@ react(),
       host: process.env.FIGMA_DEV_SERVER_HOST || '0.0.0.0',
       port: parseInt(process.env.PORT || '8443'),
       strictPort: true,
+      proxy: {
+        '/api': {
+          target: process.env.VITE_DEV_PROXY_TARGET || 'http://127.0.0.1:3001',
+          changeOrigin: true,
+          rewrite: (reqPath) => reqPath.replace(/^\/api/, ''),
+        },
+      },
       // Tool files are separate from application source and must not trigger preview updates.
       watch: {
         ignored: ['**/.figma/**'],
@@ -73,6 +81,13 @@ react(),
     preview: {
       host: process.env.FIGMA_DEV_SERVER_HOST || '0.0.0.0',
       port: parseInt(process.env.PORT || '8443'),
+      proxy: {
+        '/api': {
+          target: process.env.VITE_DEV_PROXY_TARGET || 'http://127.0.0.1:3001',
+          changeOrigin: true,
+          rewrite: (reqPath) => reqPath.replace(/^\/api/, ''),
+        },
+      },
     },
   }
 })
