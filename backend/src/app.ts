@@ -9,6 +9,7 @@ import type { Writable } from "node:stream";
 import { ZodError } from "zod";
 import type { Env } from "./config/env.js";
 import type { DbHealthResult } from "./db/prisma.js";
+import type { OcrExtractFn } from "./bills/parser.js";
 import { HandoverEventBus } from "./lib/events.js";
 import {
   createNotificationProvider,
@@ -17,6 +18,7 @@ import {
 import { NotificationService } from "./notifications/service.js";
 import { registerAssetRoutes } from "./routes/assets.js";
 import { registerAuthRoutes, type PasswordResetLinkPayload } from "./routes/auth.js";
+import { registerBillRoutes } from "./routes/bills.js";
 import { registerEmployeeRoutes } from "./routes/employees.js";
 import { registerHandoverAuthRoutes } from "./routes/handovers-auth.js";
 import { registerHandoverRoutes } from "./routes/handovers.js";
@@ -56,6 +58,8 @@ export interface BuildAppOptions {
   eventBus?: HandoverEventBus;
   notificationProvider?: NotificationProvider;
   notificationService?: NotificationService;
+  billOcrExtract?: OcrExtractFn;
+  onQueueParseBill?: (billId: string, actor: string) => Promise<void>;
   onPasswordResetLink?: (payload: PasswordResetLinkPayload) => void | Promise<void>;
   logger?: boolean;
   logStream?: Writable;
@@ -63,7 +67,8 @@ export interface BuildAppOptions {
 
 /** Builds and configures the Fastify application with security middleware and routes. */
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
-  const { env, checkDb, prisma, onPasswordResetLink, logStream } = options;
+  const { env, checkDb, prisma, onPasswordResetLink, logStream, billOcrExtract, onQueueParseBill } =
+    options;
   const eventBus = options.eventBus ?? new HandoverEventBus();
 
   const loggerEnabled = options.logger ?? env.NODE_ENV !== "test";
@@ -154,6 +159,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
     await registerAuthRoutes(app, { prisma, env, onPasswordResetLink });
     await registerAssetRoutes(app, { prisma, env });
+    await registerBillRoutes(app, { prisma, env, ocrExtract: billOcrExtract, onQueueParseBill });
     await registerEmployeeRoutes(app, { prisma });
     await registerHandoverAuthRoutes(app, { prisma, env, eventBus });
     await registerHandoverRoutes(app, { prisma, env, eventBus });

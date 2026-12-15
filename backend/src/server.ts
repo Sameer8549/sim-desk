@@ -28,7 +28,13 @@ async function main(): Promise<void> {
 
   let stopJobs: (() => Promise<void>) | null = null;
   if (env.ENABLE_JOBS !== "false") {
-    const jobs = await startHandoverJobs(prisma, env.DATABASE_URL, eventBus, notificationService);
+    const jobs = await startHandoverJobs(
+      prisma,
+      env.DATABASE_URL,
+      eventBus,
+      notificationService,
+      env,
+    );
     stopJobs = jobs.stop;
   }
 

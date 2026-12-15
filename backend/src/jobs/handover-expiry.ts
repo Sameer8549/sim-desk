@@ -1,7 +1,10 @@
 import { HandoverState, type PrismaClient } from "@prisma/client";
 import { PgBoss } from "pg-boss";
+import { processBillParsing } from "../bills/service.js";
+import type { Env } from "../config/env.js";
 import type { HandoverEventBus } from "../lib/events.js";
 import type { NotificationService } from "../notifications/service.js";
+import { PARSE_BILL_QUEUE, type ParseBillJobPayload } from "./bills.js";
 import { FLUSH_NOTIFICATIONS_QUEUE, WEEKLY_DIGEST_QUEUE } from "./notifications.js";
 import { RETURN_LADDER_QUEUE, runReturnLadder } from "./return-ladder.js";
 
@@ -92,6 +95,7 @@ export async function startHandoverJobs(
   databaseUrl: string,
   eventBus?: HandoverEventBus,
   notificationService?: NotificationService,
+  env?: Pick<Env, "UPLOAD_DIR" | "ENABLE_BILL_OCR">,
 ): Promise<{ boss: PgBoss; stop: () => Promise<void> }> {
   const boss = new PgBoss(databaseUrl);
   await boss.start();
@@ -119,6 +123,20 @@ export async function startHandoverJobs(
       await notificationService.runWeeklyDigest();
     });
     await boss.schedule(WEEKLY_DIGEST_QUEUE, "0 9 * * 1");
+  }
+
+  if (env) {
+    await boss.createQueue(PARSE_BILL_QUEUE);
+    await boss.work<ParseBillJobPayload>(PARSE_BILL_QUEUE, async (jobs) => {
+      for (const job of jobs) {
+        if (!job.data?.billId) continue;
+        await processBillParsing(prisma, job.data.billId, {
+          uploadDir: env.UPLOAD_DIR,
+          enableOcr: env.ENABLE_BILL_OCR === "true",
+          actor: job.data.actor ?? "Worker",
+        });
+      }
+    });
   }
 
   return {
