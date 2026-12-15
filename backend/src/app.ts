@@ -133,7 +133,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   if (prisma) {
     await registerAuthRoutes(app, { prisma, env, onPasswordResetLink });
-    await registerAssetRoutes(app, { prisma });
+    await registerAssetRoutes(app, { prisma, env });
     await registerHandoverAuthRoutes(app, { prisma, env });
   }
 
