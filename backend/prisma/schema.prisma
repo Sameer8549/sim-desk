@@ -87,8 +87,9 @@ enum NotificationChannel {
 }
 
 enum NotificationStatus {
-  PENDING
+  QUEUED
   SENT
+  DELIVERED
   FAILED
 }
 
@@ -372,18 +373,27 @@ model SuspensionDraft {
 }
 
 model Notification {
-  id         String              @id @default(cuid())
-  employeeId String?
-  employee   Employee?           @relation(fields: [employeeId], references: [id])
-  channel    NotificationChannel @default(WHATSAPP)
-  template   String
-  payload    Json
-  status     NotificationStatus  @default(PENDING)
-  error      String?
-  sentAt     DateTime?
-  createdAt  DateTime            @default(now())
+  id                String              @id @default(cuid())
+  employeeId        String?
+  employee          Employee?           @relation(fields: [employeeId], references: [id])
+  assetId           String?
+  channel           NotificationChannel @default(WHATSAPP)
+  provider          String?
+  providerMessageId String?             @unique
+  template          String
+  payload           Json
+  status            NotificationStatus  @default(QUEUED)
+  retryCount        Int                 @default(0)
+  scheduledFor      DateTime?
+  error             String?
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  failedAt          DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
 
-  @@index([status, createdAt])
+  @@index([status, scheduledFor, createdAt])
+  @@index([employeeId, status])
 }
 
 model Setting {
