@@ -34,6 +34,7 @@ export default defineConfig({
               ENABLE_JOBS: "false",
               NOTIFY_PROVIDER: "console",
               COOKIE_SECURE: "false",
+              LOGIN_RATE_LIMIT_MAX: "50",
             },
           },
           {

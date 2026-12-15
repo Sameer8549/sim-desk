@@ -229,11 +229,11 @@ test.describe("QR short-link /s/:assetId mobile & desktop matrix", () => {
         await expect(mobPage.getByRole("alert")).toContainText(/(?:try|tries) left/i);
       }
     }
-    await expect(mobPage.getByText(/locked/i)).toBeVisible();
+    await expect(mobPage.getByRole("heading", { name: /locked/i })).toBeVisible();
 
     await mobPage.goto(`/s/${encodeURIComponent(lockAssetId)}`);
     expect(mobPage.url()).toContain("state=locked");
-    await expect(mobPage.getByText(/locked/i)).toBeVisible();
+    await expect(mobPage.getByRole("heading", { name: /locked/i })).toBeVisible();
 
     // 9. Expired state -> ?state=expired
     const expAssetId = await registerSim(opPage, suffixExp);
@@ -243,7 +243,7 @@ test.describe("QR short-link /s/:assetId mobile & desktop matrix", () => {
 
     await mobPage.goto(`/s/${encodeURIComponent(expAssetId)}`);
     expect(mobPage.url()).toContain("state=expired");
-    await expect(mobPage.getByText(/expired/i)).toBeVisible();
+    await expect(mobPage.getByRole("heading", { name: /expired/i })).toBeVisible();
 
     await operatorContext.close();
     await mobileContext.close();
