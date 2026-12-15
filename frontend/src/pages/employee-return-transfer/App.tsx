@@ -1,32 +1,26 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import logo from "../../assets/hkbk-logo.png";
+import { ApiError, apiFetch, useEventStream } from "../../lib/api";
+import { appPath } from "../../lib/store";
 
-type Flow = "return" | "transfer-current" | "transfer-new";
-type SpecialState = "active" | "expired" | "nothing" | "partial";
 type Condition = "Good" | "Damaged";
 
 type ReturnItem = {
   id: string;
   name: string;
   detail: string;
+  condition?: Condition;
+  damageNote?: string;
 };
-
-const items: ReturnItem[] = [
-  { id: "SIM-0043", name: "SIM 98450 ••• 203", detail: "Airtel · ₹499" },
-  { id: "MOB-0118", name: "Samsung Galaxy M14", detail: "IMEI ending 671" },
-  { id: "SIM-0088", name: "SIM 99004 ••• 118", detail: "Jio · Campus 399" },
-];
-
-function queryChoice<T extends string>(name: string, choices: T[], fallback: T) {
-  const value = new URLSearchParams(window.location.search).get(name) as T | null;
-  return value && choices.includes(value) ? value : fallback;
-}
 
 function Header({ label }: { label: string }) {
   return (
     <header className="rt-header">
       <img src={logo} alt="HKBK Group of Institutions" />
-      <div><span>SIM Desk</span><strong>{label}</strong></div>
+      <div>
+        <span>SIM Desk</span>
+        <strong>{label}</strong>
+      </div>
     </header>
   );
 }
@@ -38,21 +32,62 @@ function Help() {
 function Step({ current, total }: { current: number; total: number }) {
   return (
     <>
-      <div className="rt-step"><span>Step {current} of {total}</span><span className="rt-mono">E4</span></div>
-      <div className="rt-track">{Array.from({ length: total }, (_, index) => <i className={index < current ? "filled" : ""} key={index} />)}</div>
+      <div className="rt-step">
+        <span>
+          Step {current} of {total}
+        </span>
+        <span className="rt-mono">E4</span>
+      </div>
+      <div className="rt-track">
+        {Array.from({ length: total }, (_, index) => (
+          <i className={index < current ? "filled" : ""} key={index} />
+        ))}
+      </div>
     </>
   );
 }
 
-function Button({ children, disabled, secondary = false, onClick }: { children: ReactNode; disabled?: boolean; secondary?: boolean; onClick?: () => void }) {
-  return <button className={`rt-button ${secondary ? "secondary" : ""}`} disabled={disabled} onClick={onClick}>{children}</button>;
+function Button({
+  children,
+  disabled,
+  secondary = false,
+  onClick,
+}: {
+  children: ReactNode;
+  disabled?: boolean;
+  secondary?: boolean;
+  onClick?: () => void;
+}) {
+  return (
+    <button className={`rt-button ${secondary ? "secondary" : ""}`} disabled={disabled} onClick={onClick}>
+      {children}
+    </button>
+  );
 }
 
 function Tick() {
-  return <span className="rt-success-tick"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="m14 33 11 11 25-28" /></svg></span>;
+  return (
+    <span className="rt-success-tick">
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <path d="m14 33 11 11 25-28" />
+      </svg>
+    </span>
+  );
 }
 
-function Message({ eyebrow, title, body, action, onAction }: { eyebrow: string; title: string; body?: string; action?: string; onAction?: () => void }) {
+function Message({
+  eyebrow,
+  title,
+  body,
+  action,
+  onAction,
+}: {
+  eyebrow: string;
+  title: string;
+  body?: string;
+  action?: string;
+  onAction?: () => void;
+}) {
   return (
     <div className="rt-page">
       <Header label="E4" />
@@ -69,22 +104,66 @@ function Message({ eyebrow, title, body, action, onAction }: { eyebrow: string; 
   );
 }
 
-function TransferCurrent() {
+function CodeVerifyCard({
+  heading,
+  onVerify,
+}: {
+  heading: string;
+  onVerify: (code: string) => Promise<void>;
+}) {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit() {
+    if (code.length !== 6) return;
+    setBusy(true);
+    setError("");
+    try {
+      await onVerify(code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Wrong code.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="rt-page">
-      <Header label="Transfer" />
+      <Header label="Verify" />
       <main>
-        <Step current={1} total={1} />
         <section className="transfer-screen">
-          <div className="screen-heading"><span>Current holder</span><h1>You are releasing SIM 98450 ••• 203 to Ravi Kumar</h1></div>
-          <div className="transfer-card">
-            <div><span>SIM</span><strong className="rt-mono">SIM-0043</strong></div>
-            <dl>
-              <div><dt>Number</dt><dd className="rt-mono">98450 ••• 203</dd></div>
-              <div><dt>New holder</dt><dd>Ravi Kumar</dd></div>
-            </dl>
+          <div className="screen-heading">
+            <span>Confirm code</span>
+            <h1>{heading}</h1>
           </div>
-          <div className="bottom-action"><Button onClick={() => window.location.assign("/employee-after-submit/index.html?flow=transfer&state=waiting&auto=approve")}>Confirm release</Button></div>
+          <div className="transfer-card">
+            <label style={{ display: "grid", gap: 8, fontWeight: 700 }}>
+              6-digit desk code
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                placeholder="123456"
+                style={{
+                  height: 54,
+                  border: "2px solid #000",
+                  padding: "0 14px",
+                  fontSize: 24,
+                  fontFamily: "DM Mono, monospace",
+                  letterSpacing: 6,
+                }}
+              />
+            </label>
+            {error && <p style={{ color: "#b00020", fontWeight: 700, marginTop: 10 }}>{error}</p>}
+          </div>
+          <div className="bottom-action">
+            <Button disabled={busy || code.length !== 6} onClick={() => void submit()}>
+              {busy ? "Verifying…" : "Verify code"}
+            </Button>
+          </div>
         </section>
         <Help />
       </main>
@@ -92,27 +171,197 @@ function TransferCurrent() {
   );
 }
 
-function TransferNew() {
-  function continueToReceive() {
-    window.location.assign("/employee-receive/index.html?flow=transfer&from=Rohit%20Gopalkrishna");
+function TransferStepFlow({
+  mode,
+  token,
+}: {
+  mode: "transfer-release" | "transfer-receive";
+  token: string;
+}) {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [handoverState, setHandoverState] = useState("WAITING");
+  const [asset, setAsset] = useState<{
+    id: string;
+    type: "SIM" | "MOBILE";
+    number: string | null;
+    imei: string | null;
+    operator: string | null;
+    plan: string | null;
+    device: string | null;
+    holder?: { name: string } | null;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const loadHandover = useCallback(async () => {
+    setError("");
+    setLoading(true);
+    try {
+      const res = await apiFetch<{ state: string; asset: typeof asset }>(
+        `/public/handovers/${encodeURIComponent(token)}`,
+        { public: true },
+      );
+      setHandoverState(res.state);
+      setAsset(res.asset);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load transfer.");
+    } finally {
+      setLoading(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    void loadHandover();
+  }, [loadHandover]);
+
+  async function verify(code: string) {
+    try {
+      await apiFetch("/public/handovers/verify", {
+        method: "POST",
+        public: true,
+        body: JSON.stringify({ token, code }),
+      });
+      await loadHandover();
+    } catch (err) {
+      const apiErr = err as ApiError;
+      const payload = (apiErr.payload ?? {}) as { attemptsRemaining?: number; error?: string };
+      if (apiErr.status === 400 && payload.error === "wrong") {
+        throw new Error(`Wrong code. ${payload.attemptsRemaining ?? 0} tries left.`);
+      }
+      throw err;
+    }
   }
+
+  async function confirmRelease() {
+    setBusy(true);
+    try {
+      await apiFetch(`/public/handovers/${encodeURIComponent(token)}/submit`, {
+        method: "POST",
+        public: true,
+        body: JSON.stringify({ confirmRelease: true }),
+      });
+      window.location.assign(
+        appPath(`/employee-after-submit/index.html?t=${encodeURIComponent(token)}&flow=transfer&state=waiting`),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not submit release.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (loading) return <Message eyebrow="Loading" title="Checking transfer…" />;
+  if (error) return <Message eyebrow="Transfer unavailable" title={error} action="Retry" onAction={() => void loadHandover()} />;
+  if (handoverState === "EXPIRED") {
+    return <Message eyebrow="Link expired" title="This handover expired." body="Ask the SIM desk for a new link." />;
+  }
+  if (handoverState === "LOCKED") {
+    return <Message eyebrow="Locked" title="Too many wrong codes." body="Ask the SIM desk to open a new transfer." />;
+  }
+  if (handoverState === "WAITING") {
+    return (
+      <CodeVerifyCard
+        heading={
+          mode === "transfer-release"
+            ? "Enter the 6-digit release code from the SIM desk"
+            : "Enter the 6-digit receive code from the SIM desk"
+        }
+        onVerify={verify}
+      />
+    );
+  }
+
+  if (!asset) return <Message eyebrow="Not found" title="Asset details unavailable." />;
+
+  if (mode === "transfer-release") {
+    return (
+      <div className="rt-page">
+        <Header label="Transfer" />
+        <main>
+          <Step current={1} total={1} />
+          <section className="transfer-screen">
+            <div className="screen-heading">
+              <span>Current holder</span>
+              <h1>You are releasing {asset.type === "SIM" ? asset.number || asset.id : asset.device || asset.id}</h1>
+            </div>
+            <div className="transfer-card">
+              <div>
+                <span>{asset.type}</span>
+                <strong className="rt-mono">{asset.id}</strong>
+              </div>
+              <dl>
+                <div>
+                  <dt>{asset.type === "SIM" ? "Number" : "IMEI"}</dt>
+                  <dd className="rt-mono">{asset.type === "SIM" ? asset.number : asset.imei}</dd>
+                </div>
+                <div>
+                  <dt>Current holder</dt>
+                  <dd>{asset.holder?.name ?? "You"}</dd>
+                </div>
+              </dl>
+            </div>
+            <div className="bottom-action">
+              <Button disabled={busy} onClick={() => void confirmRelease()}>
+                {busy ? "Confirming…" : "Confirm release"}
+              </Button>
+            </div>
+          </section>
+          <Help />
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="rt-page">
       <Header label="Transfer" />
       <main>
         <Step current={1} total={4} />
         <section className="transfer-screen">
-          <div className="screen-heading"><span>The item</span><h1>Check what you’re receiving</h1></div>
+          <div className="screen-heading">
+            <span>The item</span>
+            <h1>Check what you’re receiving</h1>
+          </div>
           <div className="transfer-card">
-            <div><span>You are receiving</span><strong className="rt-mono">SIM-0043</strong></div>
-            <h2>SIM 98450 ••• 203</h2>
+            <div>
+              <span>You are receiving</span>
+              <strong className="rt-mono">{asset.id}</strong>
+            </div>
+            <h2>{asset.type === "SIM" ? `SIM ${asset.number || asset.id}` : asset.device || asset.id}</h2>
             <dl>
-              <div><dt>From</dt><dd>Rohit Gopalkrishna</dd></div>
-              <div><dt>Operator</dt><dd>Airtel</dd></div>
-              <div><dt>Plan</dt><dd>₹499</dd></div>
+              <div>
+                <dt>From</dt>
+                <dd>{asset.holder?.name ?? "Previous holder"}</dd>
+              </div>
+              {asset.type === "SIM" && (
+                <>
+                  <div>
+                    <dt>Operator</dt>
+                    <dd>{asset.operator ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>Plan</dt>
+                    <dd>{asset.plan ?? "—"}</dd>
+                  </div>
+                </>
+              )}
             </dl>
           </div>
-          <div className="bottom-action"><Button onClick={continueToReceive}>Continue</Button></div>
+          <div className="bottom-action">
+            <Button
+              onClick={() =>
+                window.location.assign(
+                  appPath(
+                    `/employee-receive/index.html?t=${encodeURIComponent(token)}&flow=transfer${
+                      asset.holder?.name ? `&from=${encodeURIComponent(asset.holder.name)}` : ""
+                    }`,
+                  ),
+                )
+              }
+            >
+              Continue
+            </Button>
+          </div>
         </section>
         <Help />
       </main>
@@ -120,48 +369,129 @@ function TransferNew() {
   );
 }
 
-function ReturnFlow() {
-  const requestedItem = new URLSearchParams(window.location.search).get("item");
-  const [step, setStep] = useState(1);
-  const [selected, setSelected] = useState(() => new Set(
-    requestedItem && items.some((item) => item.id === requestedItem)
-      ? [requestedItem]
-      : items.map((item) => item.id),
-  ));
-  const [conditions, setConditions] = useState<Record<string, Condition>>({});
-  const [damageNotes, setDamageNotes] = useState<Record<string, string>>({});
-  const [waiting, setWaiting] = useState(false);
-  const [complete, setComplete] = useState(false);
+function BatchReturnFlow({ token }: { token: string }) {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [batchState, setBatchState] = useState("WAITING");
+  const [employeeName, setEmployeeName] = useState("");
+  const [items, setItems] = useState<ReturnItem[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const loadBatch = useCallback(async () => {
+    setError("");
+    setLoading(true);
+    try {
+      const res = await apiFetch<{
+        state: string;
+        employee: { name: string };
+        items: Array<{
+          assetId: string;
+          condition: string | null;
+          damageNote: string | null;
+          asset: {
+            id: string;
+            type: "SIM" | "MOBILE";
+            number: string | null;
+            operator: string | null;
+            device: string | null;
+          };
+        }>;
+      }>(`/public/returns/${encodeURIComponent(token)}`, { public: true });
+      setBatchState(res.state);
+      setEmployeeName(res.employee.name);
+      setItems(
+        res.items.map((it) => ({
+          id: it.assetId,
+          name:
+            it.asset.type === "MOBILE"
+              ? it.asset.device || it.assetId
+              : `SIM ${it.asset.number || it.assetId}`,
+          detail: it.asset.operator || it.asset.type,
+          condition: it.condition === "DAMAGED" ? "Damaged" : "Good",
+          damageNote: it.damageNote || undefined,
+        })),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load return details.");
+    } finally {
+      setLoading(false);
+    }
+  }, [token]);
 
   useEffect(() => {
-    if (!waiting) return;
-    const timer = window.setTimeout(() => {
-      setWaiting(false);
-      setComplete(true);
-    }, 1600);
-    return () => window.clearTimeout(timer);
-  }, [waiting]);
+    void loadBatch();
+  }, [loadBatch]);
 
-  const selectedItems = items.filter((item) => selected.has(item.id));
-  const conditionsComplete = selectedItems.every((item) => conditions[item.id] && (conditions[item.id] !== "Damaged" || damageNotes[item.id]?.trim()));
+  useEventStream(
+    `/public/handovers/${encodeURIComponent(token)}/events`,
+    useCallback(
+      (payload) => {
+        if (payload.state) setBatchState(payload.state);
+        void loadBatch();
+      },
+      [loadBatch],
+    ),
+    { withCredentials: false, enabled: Boolean(token) },
+  );
 
-  function toggleItem(id: string) {
-    setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  async function verifyCode(code: string) {
+    try {
+      await apiFetch("/public/returns/verify", {
+        method: "POST",
+        public: true,
+        body: JSON.stringify({ token, code }),
+      });
+      await loadBatch();
+    } catch (err) {
+      const apiErr = err as ApiError;
+      const payload = (apiErr.payload ?? {}) as { attemptsRemaining?: number; error?: string };
+      if (apiErr.status === 400 && payload.error === "wrong") {
+        throw new Error(`Wrong code. ${payload.attemptsRemaining ?? 0} tries left.`);
+      }
+      throw err;
+    }
   }
 
-  function setCondition(id: string, condition: Condition) {
-    setConditions((current) => ({ ...current, [id]: condition }));
+  async function confirmReturn() {
+    setBusy(true);
+    try {
+      await apiFetch(`/public/returns/${encodeURIComponent(token)}/confirm`, {
+        method: "POST",
+        public: true,
+        body: JSON.stringify({}),
+      });
+      setBatchState("FILLED");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not confirm return.");
+    } finally {
+      setBusy(false);
+    }
   }
 
-  if (waiting) {
-    return <Message eyebrow="Return sent" title="Waiting for the desk" body="Keep this page open while the SIM desk confirms your items." />;
+  if (loading) return <Message eyebrow="Loading" title="Checking return handover…" />;
+  if (error) return <Message eyebrow="Return unavailable" title={error} action="Retry" onAction={() => void loadBatch()} />;
+  if (batchState === "EXPIRED") {
+    return <Message eyebrow="Link expired" title="This handover expired." body="Ask the SIM desk for a new QR code." />;
   }
-  if (complete) {
+  if (batchState === "LOCKED") {
+    return <Message eyebrow="Locked" title="Too many wrong codes." body="Ask the SIM desk to open a new return." />;
+  }
+  if (batchState === "REJECTED") {
+    return <Message eyebrow="Not approved" title="The desk rejected this return." body="Check with the SIM desk." />;
+  }
+  if (batchState === "WAITING") {
+    return <CodeVerifyCard heading="Enter the 6-digit return code shown at the SIM desk" onVerify={verifyCode} />;
+  }
+  if (batchState === "FILLED") {
+    return (
+      <Message
+        eyebrow="Return sent"
+        title="Waiting for the desk"
+        body="Keep this page open while the SIM desk approves your returned items."
+      />
+    );
+  }
+  if (batchState === "APPROVED") {
     return (
       <div className="rt-page">
         <Header label="Return" />
@@ -169,10 +499,11 @@ function ReturnFlow() {
           <div className="returned-copy">
             <Tick />
             <span>Returned</span>
-            <h1>Thanks, Rohit. Your {selectedItems.length} {selectedItems.length === 1 ? "item is" : "items are"} returned.</h1>
-            <p>{selectedItems.length === 3 ? "You hold nothing now." : `${3 - selectedItems.length} ${3 - selectedItems.length === 1 ? "item is" : "items are"} still with you.`}</p>
+            <h1>
+              Thanks{employeeName ? `, ${employeeName}` : ""}. Your {items.length}{" "}
+              {items.length === 1 ? "item is" : "items are"} returned.
+            </h1>
           </div>
-          <Button onClick={() => window.location.assign("/employee-items/index.html")}>See my items</Button>
           <Help />
         </main>
       </div>
@@ -183,44 +514,253 @@ function ReturnFlow() {
     <div className="rt-page">
       <Header label="Return" />
       <main>
-        <Step current={step} total={3} />
-
-        {step === 1 && <section className="return-screen">
-          <div className="screen-heading"><span>Your items</span><h1>You are returning</h1><p>Untick anything that isn’t with you yet.</p></div>
-          <div className="return-items">
-            {items.map((item) => {
-              const checked = selected.has(item.id);
-              return <label className={checked ? "selected" : ""} key={item.id}>
-                <input type="checkbox" checked={checked} onChange={() => toggleItem(item.id)} />
-                <i>{checked ? "✓" : ""}</i>
-                <span><strong>{item.name}</strong><small>{item.detail}</small></span>
-              </label>;
-            })}
+        <Step current={3} total={3} />
+        <section className="return-screen">
+          <div className="screen-heading">
+            <span>Confirm</span>
+            <h1>
+              Return {items.length} {items.length === 1 ? "item" : "items"}?
+            </h1>
           </div>
-          <div className="bottom-action"><Button disabled={!selected.size} onClick={() => setStep(2)}>Continue with {selected.size} {selected.size === 1 ? "item" : "items"}</Button></div>
-        </section>}
-
-        {step === 2 && <section className="return-screen">
-          <div className="screen-heading"><span>Condition</span><h1>How are the items?</h1></div>
-          <div className="condition-list">
-            {selectedItems.map((item) => <article key={item.id}>
-              <div><span>{item.name}</span><strong className="rt-mono">{item.id}</strong></div>
-              <div className="condition-options">
-                {(["Good", "Damaged"] as Condition[]).map((condition) => <button className={conditions[item.id] === condition ? "selected" : ""} onClick={() => setCondition(item.id, condition)} key={condition}>{condition}</button>)}
-              </div>
-              {conditions[item.id] === "Damaged" && <label><span>What is damaged?</span><input value={damageNotes[item.id] || ""} onChange={(event) => setDamageNotes((current) => ({ ...current, [item.id]: event.target.value }))} placeholder="One short line" /></label>}
-            </article>)}
-          </div>
-          <div className="bottom-action"><Button disabled={!conditionsComplete} onClick={() => setStep(3)}>Review return</Button></div>
-        </section>}
-
-        {step === 3 && <section className="return-screen">
-          <div className="screen-heading"><span>Confirm</span><h1>Return {selectedItems.length} {selectedItems.length === 1 ? "item" : "items"}?</h1></div>
           <div className="confirm-list">
-            {selectedItems.map((item) => <div key={item.id}><i>✓</i><span><strong>{item.name}</strong><small>{conditions[item.id]}{conditions[item.id] === "Damaged" ? ` · ${damageNotes[item.id]}` : ""}</small></span></div>)}
+            {items.map((item) => (
+              <div key={item.id}>
+                <i>✓</i>
+                <span>
+                  <strong>
+                    {item.name} ({item.id})
+                  </strong>
+                  <small>
+                    {item.condition}
+                    {item.damageNote ? ` · ${item.damageNote}` : ""}
+                  </small>
+                </span>
+              </div>
+            ))}
           </div>
-          <div className="bottom-action"><Button onClick={() => setWaiting(true)}>Confirm return</Button><Button secondary onClick={() => setStep(2)}>Back</Button></div>
-        </section>}
+          <div className="bottom-action">
+            <Button disabled={busy} onClick={() => void confirmReturn()}>
+              {busy ? "Confirming…" : "Confirm return"}
+            </Button>
+          </div>
+        </section>
+        <Help />
+      </main>
+    </div>
+  );
+}
+
+function CapabilityReturnFlow({ capToken, requestedItem }: { capToken: string; requestedItem: string | null }) {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [employeeName, setEmployeeName] = useState("");
+  const [items, setItems] = useState<ReturnItem[]>([]);
+  const [step, setStep] = useState(1);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [conditions, setConditions] = useState<Record<string, Condition>>({});
+  const [damageNotes, setDamageNotes] = useState<Record<string, string>>({});
+  const [batchToken, setBatchToken] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const loadItems = useCallback(async () => {
+    setError("");
+    setLoading(true);
+    try {
+      const res = await apiFetch<{
+        employee: { name: string };
+        items: Array<{ id: string; type: "SIM" | "MOBILE"; number: string | null; operator: string | null; device: string | null }>;
+      }>(`/public/employee-items/${encodeURIComponent(capToken)}`, { public: true });
+      setEmployeeName(res.employee.name);
+      const mapped = res.items.map((it) => ({
+        id: it.id,
+        name: it.type === "MOBILE" ? it.device || it.id : `SIM ${it.number || it.id}`,
+        detail: it.operator || it.type,
+      }));
+      setItems(mapped);
+      setSelected(
+        new Set(
+          requestedItem && mapped.some((m) => m.id === requestedItem)
+            ? [requestedItem]
+            : mapped.map((m) => m.id),
+        ),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load your items.");
+    } finally {
+      setLoading(false);
+    }
+  }, [capToken, requestedItem]);
+
+  useEffect(() => {
+    void loadItems();
+  }, [loadItems]);
+
+  if (batchToken) {
+    return <BatchReturnFlow token={batchToken} />;
+  }
+  if (loading) return <Message eyebrow="Loading" title="Fetching your issued items…" />;
+  if (error) return <Message eyebrow="Link invalid" title={error} action="Retry" onAction={() => void loadItems()} />;
+  if (items.length === 0) {
+    return (
+      <Message
+        eyebrow="Nothing to return"
+        title="You hold nothing."
+        body="The SIM desk has no issued items under your verified link."
+      />
+    );
+  }
+
+  const selectedItems = items.filter((item) => selected.has(item.id));
+  const conditionsComplete = selectedItems.every(
+    (item) => conditions[item.id] && (conditions[item.id] !== "Damaged" || damageNotes[item.id]?.trim()),
+  );
+
+  function toggleItem(id: string) {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function submitSelfServiceReturn() {
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ token: string }>(
+        `/public/employee-items/${encodeURIComponent(capToken)}/return`,
+        {
+          method: "POST",
+          public: true,
+          body: JSON.stringify({
+            items: selectedItems.map((item) => ({
+              assetId: item.id,
+              condition: conditions[item.id] === "Damaged" ? "DAMAGED" : "GOOD",
+              damageNote: conditions[item.id] === "Damaged" ? damageNotes[item.id]?.trim() : undefined,
+            })),
+          }),
+        },
+      );
+      setBatchToken(res.token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not submit return.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="rt-page">
+      <Header label="Return" />
+      <main>
+        <Step current={step} total={3} />
+        {step === 1 && (
+          <section className="return-screen">
+            <div className="screen-heading">
+              <span>{employeeName}</span>
+              <h1>You are returning</h1>
+              <p>Untick anything that isn’t with you yet.</p>
+            </div>
+            <div className="return-items">
+              {items.map((item) => {
+                const checked = selected.has(item.id);
+                return (
+                  <label className={checked ? "selected" : ""} key={item.id}>
+                    <input type="checkbox" checked={checked} onChange={() => toggleItem(item.id)} />
+                    <i>{checked ? "✓" : ""}</i>
+                    <span>
+                      <strong>{item.name}</strong>
+                      <small>{item.detail}</small>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="bottom-action">
+              <Button disabled={!selected.size} onClick={() => setStep(2)}>
+                Continue with {selected.size} {selected.size === 1 ? "item" : "items"}
+              </Button>
+            </div>
+          </section>
+        )}
+
+        {step === 2 && (
+          <section className="return-screen">
+            <div className="screen-heading">
+              <span>Condition</span>
+              <h1>How are the items?</h1>
+            </div>
+            <div className="condition-list">
+              {selectedItems.map((item) => (
+                <article key={item.id}>
+                  <div>
+                    <span>{item.name}</span>
+                    <strong className="rt-mono">{item.id}</strong>
+                  </div>
+                  <div className="condition-options">
+                    {(["Good", "Damaged"] as Condition[]).map((condition) => (
+                      <button
+                        className={conditions[item.id] === condition ? "selected" : ""}
+                        onClick={() => setConditions((c) => ({ ...c, [item.id]: condition }))}
+                        key={condition}
+                      >
+                        {condition}
+                      </button>
+                    ))}
+                  </div>
+                  {conditions[item.id] === "Damaged" && (
+                    <label>
+                      <span>What is damaged?</span>
+                      <input
+                        value={damageNotes[item.id] || ""}
+                        onChange={(e) => setDamageNotes((c) => ({ ...c, [item.id]: e.target.value }))}
+                        placeholder="One short line"
+                      />
+                    </label>
+                  )}
+                </article>
+              ))}
+            </div>
+            <div className="bottom-action">
+              <Button disabled={!conditionsComplete} onClick={() => setStep(3)}>
+                Review return
+              </Button>
+            </div>
+          </section>
+        )}
+
+        {step === 3 && (
+          <section className="return-screen">
+            <div className="screen-heading">
+              <span>Confirm</span>
+              <h1>
+                Return {selectedItems.length} {selectedItems.length === 1 ? "item" : "items"}?
+              </h1>
+            </div>
+            <div className="confirm-list">
+              {selectedItems.map((item) => (
+                <div key={item.id}>
+                  <i>✓</i>
+                  <span>
+                    <strong>{item.name}</strong>
+                    <small>
+                      {conditions[item.id]}
+                      {conditions[item.id] === "Damaged" ? ` · ${damageNotes[item.id]}` : ""}
+                    </small>
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="bottom-action">
+              <Button disabled={busy} onClick={() => void submitSelfServiceReturn()}>
+                {busy ? "Sending…" : "Confirm return"}
+              </Button>
+              <Button secondary onClick={() => setStep(2)}>
+                Back
+              </Button>
+            </div>
+          </section>
+        )}
         <Help />
       </main>
     </div>
@@ -228,15 +768,29 @@ function ReturnFlow() {
 }
 
 function App() {
-  const flow = useMemo(() => queryChoice("flow", ["return", "transfer-current", "transfer-new"] as Flow[], "return"), []);
-  const state = useMemo(() => queryChoice("state", ["active", "expired", "nothing", "partial"] as SpecialState[], "active"), []);
+  const params = useMemo(() => new URLSearchParams(window.location.search), []);
+  const mode = params.get("mode");
+  const t = params.get("t");
+  const capToken = params.get("token");
+  const requestedItem = params.get("item");
 
-  if (state === "expired") return <Message eyebrow="Link expired" title="This handover expired." body="Ask the SIM desk for a new link or QR code." />;
-  if (state === "nothing") return <Message eyebrow="Nothing to return" title="You hold nothing." body="The SIM desk has no issued items under your verified number." />;
-  if (state === "partial") return <Message eyebrow="Partially returned" title="2 items were returned. 1 item is still with you." body="Samsung Galaxy M14 still needs to be returned." action="See remaining item" onAction={() => window.location.assign("/employee-items/index.html")} />;
-  if (flow === "transfer-current") return <TransferCurrent />;
-  if (flow === "transfer-new") return <TransferNew />;
-  return <ReturnFlow />;
+  if ((mode === "transfer-release" || mode === "transfer-receive") && t) {
+    return <TransferStepFlow mode={mode} token={t} />;
+  }
+  if (t) {
+    return <BatchReturnFlow token={t} />;
+  }
+  if (capToken) {
+    return <CapabilityReturnFlow capToken={capToken} requestedItem={requestedItem} />;
+  }
+
+  return (
+    <Message
+      eyebrow="Link needed"
+      title="Open this page from your SIM Desk WhatsApp link or desk QR code."
+      body="No employee sign-in is needed when you open a valid handover or self-service link."
+    />
+  );
 }
 
 export default App;

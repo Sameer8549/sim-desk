@@ -1,12 +1,12 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { apiFetch, type HandoverSsePayload } from "./api";
 
 export type AssetType = "SIM" | "Mobile";
 export type AssetStatus = "Available" | "Issued" | "Inactive" | "Lost" | "Damaged";
+
 export type Asset = {
   id: string;
   type: AssetType;
-  status: AssetStatus;
-  registeredAt: string;
   number?: string;
   iccid?: string;
   operator?: string;
@@ -16,226 +16,638 @@ export type Asset = {
   imei?: string;
   serial?: string;
   purchaseDate?: string;
+  status: AssetStatus;
   department?: string;
-  holderId?: string | null;
+  holderId?: string;
+  holderName?: string;
   issuedAt?: string;
   dueDate?: string;
+  registeredAt: string;
+  holder?: {
+    id: string;
+    name: string;
+    employeeId: string;
+    department: string;
+    designation?: string;
+    mobile: string;
+  } | null;
 };
-export type Person = { id: string; name: string; employeeId: string; department: string; designation?: string; mobile: string };
-export type LogEntry = { id: string; ts: string; action: string; asset: string; details: string; who: string };
-export type HandoverState = "waiting" | "scanned" | "filled" | "approved" | "rejected" | "expired" | "closed";
+
+export type Person = {
+  id: string;
+  name: string;
+  employeeId: string;
+  department: string;
+  designation?: string;
+  mobile: string;
+};
+
+export type LogEntry = {
+  id: string;
+  ts: string;
+  action: string;
+  asset: string;
+  details: string;
+  who: string;
+};
+
+export type HandoverState =
+  | "waiting"
+  | "scanned"
+  | "filled"
+  | "approved"
+  | "rejected"
+  | "expired"
+  | "closed";
+
 export type Handover = {
-  token: string; assetId: string; kind: "issue" | "return"; code: string; state: HandoverState;
-  createdAt: string; expiresAt: string; submittedAt?: string; person?: Omit<Person, "id">; reason?: string;
+  token: string;
+  id?: string;
+  assetId: string;
+  kind: "Issue" | "Return";
+  code: string;
+  state: HandoverState;
+  attempts: number;
+  createdAt: string;
+  expiresAt: string;
+  submittedAt?: string;
+  submitted?: Omit<Person, "id">;
+  person?: Omit<Person, "id">;
+  rejectReason?: string;
+  approvedAt?: string;
+  closedBy?: "operator" | "expired";
+  asset?: Asset;
 };
-export type DB = { assets: Asset[]; people: Person[]; log: LogEntry[]; handovers: Handover[]; seq: { SIM: number; Mobile: number } };
 
-const KEY = "simdesk.db.v1";
-const OPERATOR = "Operator desk";
-const DAY = 86400000;
+export type DB = {
+  assets: Asset[];
+  people: Person[];
+  handovers: Handover[];
+  log: LogEntry[];
+};
 
-const iso = (ms: number) => new Date(ms).toISOString();
-const rid = (n = 8) => Array.from(crypto.getRandomValues(new Uint8Array(n))).map((b) => "abcdefghjkmnpqrstuvwxyz23456789"[b % 31]).join("");
+export const DEV_DATA_TOOLS_ENABLED = Boolean(
+  import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEV_DATA_TOOLS === "true",
+);
 
-function seedDB(): DB {
-  const now = Date.now();
-  const people: Person[] = [
-    { id: "P1", name: "Dr. Narayanaswamy Krishnamurthy", employeeId: "HKBK-EMP-00112", department: "Degree", designation: "Principal", mobile: "9900814738" },
-    { id: "P2", name: "Rohit Gopalkrishna", employeeId: "HKBK-EMP-01842", department: "B.Tech", designation: "Assistant Professor", mobile: "7019254084" },
-    { id: "P3", name: "Sanjana Krishnamurthy", employeeId: "HKBK-EMP-00977", department: "MBA", designation: "Lecturer", mobile: "8073149552" },
-    { id: "P4", name: "Ananya Venkatesh", employeeId: "HKBK-EMP-01310", department: "PU", designation: "Lecturer", mobile: "9448100123" },
-  ];
-  const a = (o: Partial<Asset> & Pick<Asset, "id" | "type" | "status">, d: number): Asset => ({ registeredAt: iso(now - d * DAY), ...o });
-  const assets: Asset[] = [
-    a({ id: "SIM-0421", type: "SIM", status: "Available", number: "9845018201", iccid: "89911012000032000421", operator: "Airtel", plan: "Campus 299", charge: 299, department: "B.Tech" }, 160),
-    a({ id: "SIM-0419", type: "SIM", status: "Issued", number: "9900814738", iccid: "89911012000032000419", operator: "Airtel", plan: "Education 399", charge: 399, department: "Degree", holderId: "P1", issuedAt: iso(now - 40 * DAY), dueDate: iso(now + 20 * DAY) }, 170),
-    a({ id: "SIM-0398", type: "SIM", status: "Issued", number: "7019254084", iccid: "89911012000032000398", operator: "Jio", plan: "Campus 299", charge: 299, department: "B.Tech", holderId: "P2", issuedAt: iso(now - 60 * DAY), dueDate: iso(now - 4 * DAY) }, 200),
-    a({ id: "SIM-0381", type: "SIM", status: "Inactive", number: "8073149552", iccid: "89911012000032000381", operator: "Vi", plan: "Paused", charge: 0, department: "MBA", holderId: "P3" }, 260),
-    a({ id: "SIM-0362", type: "SIM", status: "Lost", number: "6362038917", iccid: "89911012000032000362", operator: "BSNL", plan: "Institution 349", charge: 349, department: "B.Tech" }, 300),
-    a({ id: "SIM-0347", type: "SIM", status: "Available", number: "8884792160", iccid: "89911012000032000347", operator: "Airtel", plan: "Unlimited 249", charge: 249, department: "BBA" }, 320),
-    a({ id: "SIM-0042", type: "SIM", status: "Available", number: "9845018142", iccid: "89911012000032000042", operator: "Jio", plan: "Campus 399", charge: 399 }, 30),
-    a({ id: "SIM-0038", type: "SIM", status: "Available", number: "9900814901", iccid: "89911012000032000038", operator: "Airtel", plan: "Education 299", charge: 299 }, 28),
-    a({ id: "SIM-0035", type: "SIM", status: "Available", number: "7019254211", iccid: "89911012000032000035", operator: "Vi", plan: "Unlimited 349", charge: 349 }, 25),
-    a({ id: "SIM-0029", type: "SIM", status: "Available", number: "8073149077", iccid: "89911012000032000029", operator: "BSNL", plan: "Institution 199", charge: 199 }, 20),
-    a({ id: "MOB-0192", type: "Mobile", status: "Damaged", device: "Samsung Galaxy A55 5G", imei: "356938035642841", serial: "R58W31ABC2X", purchaseDate: "2025-07-04", charge: 18900, department: "PU", holderId: "P4" }, 160),
-    a({ id: "MOB-0184", type: "Mobile", status: "Available", device: "Motorola Edge 50 Fusion", imei: "862349045671078", purchaseDate: "2026-03-12", charge: 22999 }, 60),
-    a({ id: "MOB-0177", type: "Mobile", status: "Available", device: "Nothing Phone (2a)", imei: "359201067893462", purchaseDate: "2026-04-02", charge: 23999 }, 50),
-  ];
-  const log: LogEntry[] = assets.slice().reverse().map((x, i) => ({
-    id: "L" + i, ts: x.registeredAt, action: x.type === "SIM" ? "SIM created" : "Mobile registered", asset: x.id,
-    details: x.type === "SIM" ? `${x.operator} ${x.plan}` : x.device || "", who: "Admin office",
-  }));
-  return { assets, people, log, handovers: [], seq: { SIM: 421, Mobile: 192 } };
+const cacheListeners = new Set<() => void>();
+const eventListeners = new Set<(event: HandoverSsePayload) => void>();
+const openedCodeCache = new Map<string, string>();
+const revealedCache = new Map<
+  string,
+  { number: string | null; iccid: string | null; imei: string | null; serial: string | null }
+>();
+
+let cachedDB: DB = {
+  assets: [],
+  people: [],
+  handovers: [],
+  log: [],
+};
+
+export function emitStoreRefresh(): void {
+  for (const listener of cacheListeners) {
+    listener();
+  }
 }
 
-function load(): DB {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw) as DB;
-  } catch { /* fall through */ }
-  const db = seedDB();
-  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* private mode */ }
-  return db;
+export function emitHandoverEvent(event: HandoverSsePayload): void {
+  for (const listener of eventListeners) {
+    listener(event);
+  }
+  emitStoreRefresh();
 }
 
-let db: DB = load();
-const listeners = new Set<() => void>();
-function commit(next: DB) {
-  db = next;
-  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* ignore */ }
-  listeners.forEach((l) => l());
+export function onHandoverEvent(listener: (event: HandoverSsePayload) => void): () => void {
+  eventListeners.add(listener);
+  return () => {
+    eventListeners.delete(listener);
+  };
 }
-if (typeof window !== "undefined") {
-  window.addEventListener("storage", (e) => {
-    if (e.key !== KEY) return;
-    db = load();
-    listeners.forEach((l) => l());
+
+export function normalizeBackendAssetType(raw: unknown): AssetType {
+  const s = String(raw ?? "").toUpperCase();
+  return s === "MOBILE" ? "Mobile" : "SIM";
+}
+
+export function normalizeBackendAssetStatus(raw: unknown): AssetStatus {
+  const s = String(raw ?? "").toUpperCase();
+  if (s === "ISSUED") return "Issued";
+  if (s === "INACTIVE") return "Inactive";
+  if (s === "LOST") return "Lost";
+  if (s === "DAMAGED") return "Damaged";
+  return "Available";
+}
+
+export function normalizeBackendHandoverState(raw: unknown): HandoverState {
+  const s = String(raw ?? "").toUpperCase();
+  if (s === "SCANNED") return "scanned";
+  if (s === "FILLED") return "filled";
+  if (s === "APPROVED") return "approved";
+  if (s === "REJECTED") return "rejected";
+  if (s === "EXPIRED") return "expired";
+  if (s === "CLOSED" || s === "LOCKED") return "closed";
+  return "waiting";
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function normalizeBackendAsset(raw: any): Asset {
+  const holder = raw.holder
+    ? {
+        id: String(raw.holder.id),
+        name: String(raw.holder.name),
+        employeeId: String(raw.holder.employeeId),
+        department: String(raw.holder.department),
+        designation: raw.holder.designation ? String(raw.holder.designation) : undefined,
+        mobile: String(raw.holder.mobile ?? ""),
+      }
+    : null;
+  return {
+    id: String(raw.id),
+    type: normalizeBackendAssetType(raw.type),
+    number: raw.number ? String(raw.number) : undefined,
+    iccid: raw.iccid ? String(raw.iccid) : undefined,
+    operator: raw.operator ? String(raw.operator) : undefined,
+    plan: raw.plan ? String(raw.plan) : undefined,
+    charge: raw.charge !== null && raw.charge !== undefined ? Number(raw.charge) : undefined,
+    device: raw.device ? String(raw.device) : undefined,
+    imei: raw.imei ? String(raw.imei) : undefined,
+    serial: raw.serial ? String(raw.serial) : undefined,
+    purchaseDate: raw.purchaseDate ? String(raw.purchaseDate) : undefined,
+    status: normalizeBackendAssetStatus(raw.status),
+    department: raw.department ? String(raw.department) : holder?.department,
+    holderId: raw.holderId ? String(raw.holderId) : holder?.id,
+    holderName: holder?.name,
+    issuedAt: raw.issuedAt ? String(raw.issuedAt) : undefined,
+    dueDate: raw.dueDate ? String(raw.dueDate) : undefined,
+    registeredAt: raw.registeredAt ? String(raw.registeredAt) : new Date().toISOString(),
+    holder,
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function normalizeBackendHandover(raw: any): Handover {
+  const token = String(raw.token);
+  if (raw.code && typeof raw.code === "string" && !raw.code.includes("•")) {
+    openedCodeCache.set(token, raw.code);
+  }
+  const rawPerson = raw.submitted ?? raw.person;
+  const submitted = rawPerson
+    ? {
+        name: String(rawPerson.name ?? ""),
+        employeeId: String(rawPerson.employeeId ?? ""),
+        department: String(rawPerson.department ?? ""),
+        designation: rawPerson.designation ? String(rawPerson.designation) : undefined,
+        mobile: String(rawPerson.mobile ?? ""),
+      }
+    : undefined;
+  return {
+    id: raw.id ? String(raw.id) : undefined,
+    token,
+    assetId: String(raw.assetId),
+    kind: String(raw.kind ?? "ISSUE").toUpperCase() === "RETURN" ? "Return" : "Issue",
+    code: raw.code ? String(raw.code) : (openedCodeCache.get(token) ?? "••••••"),
+    state: normalizeBackendHandoverState(raw.state),
+    attempts: Number(raw.attempts ?? 0),
+    createdAt: raw.createdAt ? String(raw.createdAt) : new Date().toISOString(),
+    expiresAt: raw.expiresAt ? String(raw.expiresAt) : new Date().toISOString(),
+    submittedAt: raw.submittedAt ? String(raw.submittedAt) : undefined,
+    submitted,
+    person: submitted,
+    rejectReason: raw.rejectReason ? String(raw.rejectReason) : undefined,
+    approvedAt: raw.approvedAt ? String(raw.approvedAt) : undefined,
+    closedBy:
+      normalizeBackendHandoverState(raw.state) === "expired"
+        ? "expired"
+        : normalizeBackendHandoverState(raw.state) === "closed"
+          ? "operator"
+          : undefined,
+    asset: raw.asset ? normalizeBackendAsset(raw.asset) : undefined,
+  };
+}
+
+export async function refreshDB(options?: { includeLog?: boolean }): Promise<DB> {
+  const [assetsRes, handoversRes, employeesRes, activityRes] = await Promise.all([
+    apiFetch<{ assets: unknown[] }>("/assets?limit=200"),
+    apiFetch<{ handovers: unknown[] }>("/handovers?open=true"),
+    apiFetch<{ employees: Array<Record<string, unknown>> }>("/employees"),
+    options?.includeLog
+      ? apiFetch<{ entries: LogEntry[] }>("/activity?limit=200")
+      : Promise.resolve<{ entries: LogEntry[] }>({ entries: cachedDB.log }),
+  ]);
+
+  const next: DB = {
+    assets: (assetsRes.assets || []).map(normalizeBackendAsset),
+    people: (employeesRes.employees || []).map((e) => ({
+      id: String(e.id),
+      name: String(e.name ?? ""),
+      employeeId: String(e.employeeId ?? ""),
+      department: String(e.department ?? ""),
+      designation: e.designation ? String(e.designation) : undefined,
+      mobile: String(e.mobile ?? ""),
+    })),
+    handovers: (handoversRes.handovers || []).map(normalizeBackendHandover),
+    log: activityRes.entries ?? cachedDB.log,
+  };
+  cachedDB = next;
+  return next;
+}
+
+export function getDB(): DB {
+  return cachedDB;
+}
+
+export function useDB(options?: { includeLog?: boolean }): DB & {
+  loading: boolean;
+  error: string | null;
+  reload: () => Promise<void>;
+} {
+  const [db, setDb] = useState<DB>(cachedDB);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const includeLog = options?.includeLog ?? false;
+
+  const reload = useCallback(async () => {
+    setError(null);
+    try {
+      const next = await refreshDB({ includeLog });
+      setDb(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load SIM Desk data.");
+    } finally {
+      setLoading(false);
+    }
+  }, [includeLog]);
+
+  useEffect(() => {
+    void reload();
+    const fn = () => {
+      void reload();
+    };
+    cacheListeners.add(fn);
+    return () => {
+      cacheListeners.delete(fn);
+    };
+  }, [reload]);
+
+  return {
+    ...db,
+    loading,
+    error,
+    reload,
+  };
+}
+
+export function fmtNumber(n?: string): string {
+  if (!n) return "";
+  if (n.includes("•")) return n;
+  const d = n.replace(/\D/g, "");
+  return d.length === 10 ? `${d.slice(0, 5)} ${d.slice(5)}` : n;
+}
+
+export function maskNumber(n?: string): string {
+  if (!n) return "";
+  if (n.includes("•")) return n;
+  const d = n.replace(/\D/g, "");
+  return d.length === 10 ? `${d.slice(0, 5)} ••• ${d.slice(7)}` : n;
+}
+
+export function maskImei(i?: string): string {
+  if (!i) return "";
+  if (i.includes("•")) return i;
+  return i.length >= 10 ? `${i.slice(0, 6)}•••••${i.slice(-4)}` : i;
+}
+
+export function rupees(n?: number): string {
+  return n === undefined || n === null ? "—" : `₹${n.toLocaleString("en-IN")}`;
+}
+
+export function identifier(a: Asset, reveal = false): string {
+  if (reveal) {
+    const rev = revealedCache.get(a.id);
+    if (rev) {
+      return a.type === "SIM" ? fmtNumber(rev.number ?? a.number) : (rev.imei ?? a.imei ?? a.serial ?? a.id);
+    }
+  }
+  return a.type === "SIM" ? maskNumber(a.number) : maskImei(a.imei) || a.serial || a.id;
+}
+
+export function maskedIdentifier(a: Asset): string {
+  return a.type === "SIM" ? maskNumber(a.number) : maskImei(a.imei);
+}
+
+export function assetLabel(a: Asset): string {
+  return a.type === "SIM" ? `${a.operator || "SIM"} ${a.plan || ""}`.trim() : a.device || "Mobile device";
+}
+
+export function personOf(db: DB, a: Asset): Person | undefined {
+  if (a.holder) {
+    return {
+      id: a.holder.id,
+      name: a.holder.name,
+      employeeId: a.holder.employeeId,
+      department: a.holder.department,
+      designation: a.holder.designation,
+      mobile: a.holder.mobile,
+    };
+  }
+  return a.holderId ? db.people.find((p) => p.id === a.holderId) : undefined;
+}
+
+export function holderName(db: DB, a: Asset): string {
+  return a.holder?.name ?? a.holderName ?? personOf(db, a)?.name ?? "—";
+}
+
+export function effectiveDepartment(db: DB, a: Asset): string {
+  return a.holder?.department ?? personOf(db, a)?.department ?? a.department ?? "—";
+}
+
+export function appPath(p: string): string {
+  return p.startsWith("/") ? p : `/${p}`;
+}
+
+export function handoverUrl(assetId: string, token?: string): string {
+  if (typeof window === "undefined") return "";
+  const origin = window.location.origin;
+  const base = `${origin}/employee-arrival/index.html?a=${encodeURIComponent(assetId)}`;
+  return token ? `${base}&t=${encodeURIComponent(token)}` : base;
+}
+
+export async function logAction(
+  action: string,
+  asset: string,
+  details: string,
+  _who = "Operator",
+): Promise<void> {
+  await apiFetch("/activity", {
+    method: "POST",
+    body: JSON.stringify({ action, asset, details }),
   });
-}
-const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
-export const useDB = () => useSyncExternalStore(subscribe, () => db);
-export const getDB = () => db;
-
-/* ---------- formatting ---------- */
-export const fmtNumber = (n = "") => (n.length === 10 ? `${n.slice(0, 5)} ${n.slice(5)}` : n);
-export const maskNumber = (n = "") => (n.length === 10 ? `${n.slice(0, 5)} ••• ${n.slice(7)}` : n);
-export const maskImei = (n = "") => (n.length === 15 ? `${n.slice(0, 6)}•••••${n.slice(11)}` : n);
-export const rupees = (n?: number) => `₹${(n ?? 0).toLocaleString("en-IN")}`;
-export const identifier = (a: Asset) => (a.type === "SIM" ? fmtNumber(a.number) : a.imei || "");
-export const maskedIdentifier = (a: Asset) => (a.type === "SIM" ? maskNumber(a.number) : maskImei(a.imei));
-export const assetLabel = (a: Asset) => (a.type === "SIM" ? `${a.operator ?? ""} ${a.plan ?? ""}`.trim() : a.device || "");
-export const personOf = (d: DB, a: Asset) => d.people.find((p) => p.id === a.holderId);
-export const holderName = (d: DB, a: Asset) => personOf(d, a)?.name ?? "—";
-export const effectiveDepartment = (d: DB, a: Asset) => personOf(d, a)?.department ?? a.department ?? "—";
-export const appPath = (path: string) => `${import.meta.env.BASE_URL.replace(/\/$/, "")}${path}`;
-export const handoverUrl = (assetId: string) =>
-  `${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, "")}/employee-arrival/index.html?a=${encodeURIComponent(assetId)}`;
-
-/* ---------- log ---------- */
-function withLog(d: DB, action: string, asset: string, details: string, who = OPERATOR): DB {
-  const entry: LogEntry = { id: "L" + Date.now() + rid(3), ts: iso(Date.now()), action, asset, details, who };
-  return { ...d, log: [entry, ...d.log] };
+  emitStoreRefresh();
 }
 
-export function logAction(action: string, asset: string, details: string) { commit(withLog(db, action, asset, details)); }
-
-/* ---------- assets ---------- */
-export function isDuplicate(field: "number" | "iccid" | "imei", value: string): Asset | undefined {
-  if (!value) return undefined;
-  return db.assets.find((a) => a[field] === value);
+export async function isDuplicate(
+  field: "number" | "iccid" | "imei",
+  value: string,
+): Promise<string | undefined> {
+  const clean = value.replace(/\D/g, "");
+  if (!clean) return undefined;
+  const res = await apiFetch<{ duplicate: boolean; asset: { id: string } | null }>(
+    `/assets/duplicate-check?field=${encodeURIComponent(field)}&value=${encodeURIComponent(clean)}`,
+  );
+  return res.duplicate && res.asset ? res.asset.id : undefined;
 }
 
 export type RegisterInput =
-  | { type: "SIM"; number: string; iccid: string; operator: string; plan: string; charge: number; registrationDate: string; status: AssetStatus }
-  | { type: "Mobile"; device: string; imei: string; serial?: string; purchaseDate: string; status: AssetStatus };
+  | {
+      type: "SIM";
+      number: string;
+      iccid: string;
+      operator: string;
+      plan: string;
+      charge: number;
+      registrationDate: string;
+      status: "Available" | "Inactive";
+      department?: string;
+    }
+  | {
+      type: "Mobile";
+      device: string;
+      imei: string;
+      serial: string;
+      purchaseDate: string;
+      charge?: number;
+      status: "Available" | "Inactive";
+      department?: string;
+    };
 
-export function registerAsset(input: RegisterInput): { ok: true; asset: Asset } | { ok: false; error: string } {
-  if (input.type === "SIM") {
-    if (isDuplicate("iccid", input.iccid)) return { ok: false, error: "This ICCID is already registered." };
-    if (isDuplicate("number", input.number)) return { ok: false, error: "This number is already registered." };
-  } else if (isDuplicate("imei", input.imei)) return { ok: false, error: "This IMEI is already registered." };
-  const seq = { ...db.seq, [input.type]: db.seq[input.type] + 1 };
-  const id = `${input.type === "SIM" ? "SIM" : "MOB"}-${String(seq[input.type]).padStart(4, "0")}`;
-  const asset: Asset = input.type === "SIM"
-    ? { id, type: "SIM", status: input.status, registeredAt: new Date(input.registrationDate + "T09:00:00").toISOString(), number: input.number, iccid: input.iccid, operator: input.operator, plan: input.plan, charge: input.charge }
-    : { id, type: "Mobile", status: input.status, registeredAt: new Date().toISOString(), device: input.device, imei: input.imei, serial: input.serial || undefined, purchaseDate: input.purchaseDate };
-  commit(withLog({ ...db, seq, assets: [asset, ...db.assets] }, input.type === "SIM" ? "SIM created" : "Mobile registered", id,
-    input.type === "SIM" ? `${input.operator} ${input.plan}` : input.device));
-  return { ok: true, asset };
+export async function registerAsset(input: RegisterInput): Promise<Asset> {
+  const res = await apiFetch<{ ok: boolean; asset: unknown }>("/assets", {
+    method: "POST",
+    body: JSON.stringify({
+      ...input,
+      status: input.status.toUpperCase(),
+    }),
+  });
+  const asset = normalizeBackendAsset(res.asset);
+  emitStoreRefresh();
+  return asset;
 }
 
-export function setAssetStatus(id: string, status: AssetStatus, reason: string) {
-  const a = db.assets.find((x) => x.id === id);
-  if (!a || a.status === status) return;
-  const patch: Partial<Asset> = { status };
-  if (status === "Available") { patch.holderId = null; patch.issuedAt = undefined; patch.dueDate = undefined; }
-  commit(withLog({ ...db, assets: db.assets.map((x) => (x.id === id ? { ...x, ...patch } : x)) }, "Status changed", id, `${a.status} to ${status}. ${reason}`));
+export async function revealAsset(id: string): Promise<{
+  assetId: string;
+  number: string | null;
+  iccid: string | null;
+  imei: string | null;
+  serial: string | null;
+}> {
+  const res = await apiFetch<{
+    assetId: string;
+    number: string | null;
+    iccid: string | null;
+    imei: string | null;
+    serial: string | null;
+  }>(`/assets/${encodeURIComponent(id)}/reveal`, {
+    method: "POST",
+  });
+  revealedCache.set(id, {
+    number: res.number,
+    iccid: res.iccid,
+    imei: res.imei,
+    serial: res.serial,
+  });
+  return res;
 }
 
-export function recordReturn(id: string, note = "Recorded by the operator") {
-  const a = db.assets.find((x) => x.id === id);
-  if (!a || a.status !== "Issued") return;
-  const who = personOf(db, a)?.name ?? "employee";
-  commit(withLog({ ...db, assets: db.assets.map((x) => (x.id === id ? { ...x, status: "Available", holderId: null, issuedAt: undefined, dueDate: undefined } : x)) }, "Returned", id, `Returned by ${who}. ${note}`));
+export async function setAssetStatus(id: string, status: AssetStatus, reason?: string): Promise<Asset> {
+  const res = await apiFetch<{ ok: boolean; asset: unknown }>(
+    `/assets/${encodeURIComponent(id)}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ status, reason }),
+    },
+  );
+  emitStoreRefresh();
+  return normalizeBackendAsset(res.asset);
 }
 
-/* ---------- handovers ---------- */
-export const handoverMinutes = 10;
-export function liveState(h: Handover): HandoverState {
-  if (["waiting", "scanned", "filled"].includes(h.state) && Date.now() > Date.parse(h.expiresAt)) return "expired";
+export async function recordReturn(
+  id: string,
+  condition: "Good" | "Damaged",
+  note?: string,
+): Promise<Asset> {
+  const res = await apiFetch<{ ok: boolean; asset: unknown }>(
+    `/assets/${encodeURIComponent(id)}/return`,
+    {
+      method: "POST",
+      body: JSON.stringify({ condition, note }),
+    },
+  );
+  emitStoreRefresh();
+  return normalizeBackendAsset(res.asset);
+}
+
+export function handoverMinutes(h: Handover): number {
+  return Math.max(1, Math.round((Date.parse(h.expiresAt) - Date.parse(h.createdAt)) / 60000));
+}
+
+export function liveState(h: Handover, now = Date.now()): HandoverState {
+  if (h.state === "waiting" || h.state === "scanned" || h.state === "filled") {
+    if (Date.parse(h.expiresAt) <= now) return "expired";
+  }
   return h.state;
 }
-export const isOpen = (h: Handover) => ["waiting", "scanned", "filled"].includes(liveState(h));
-export const openHandoverFor = (assetId: string, d: DB = db) => d.handovers.find((h) => h.assetId === assetId && isOpen(h));
 
-export function openHandover(assetId: string, kind: "issue" | "return" = "issue"): Handover | undefined {
-  const a = db.assets.find((x) => x.id === assetId);
-  if (!a || (kind === "issue" && a.status !== "Available") || (kind === "return" && a.status !== "Issued")) return undefined;
-  const now = Date.now();
-  const h: Handover = {
-    token: rid(10), assetId, kind, code: String(Math.floor(100000 + Math.random() * 900000)), state: "waiting",
-    createdAt: iso(now), expiresAt: iso(now + handoverMinutes * 60000),
-  };
-  const closed = db.handovers.map((x) => (x.assetId === assetId && isOpen(x) ? { ...x, state: "closed" as const } : x));
-  commit(withLog({ ...db, handovers: [h, ...closed] }, "Handover opened", assetId, `${kind === "issue" ? "Issue" : "Return"} handover opened for ${handoverMinutes} minutes`));
+export function isOpen(h: Handover, now = Date.now()): boolean {
+  const s = liveState(h, now);
+  return s === "waiting" || s === "scanned" || s === "filled";
+}
+
+export function openHandoverFor(dbOrAssetId: DB | string, assetIdArg?: string): Handover | undefined {
+  const db = typeof dbOrAssetId === "string" ? cachedDB : dbOrAssetId;
+  const assetId = typeof dbOrAssetId === "string" ? dbOrAssetId : (assetIdArg ?? "");
+  return db.handovers.find((h) => h.assetId === assetId && isOpen(h));
+}
+
+export async function openHandover(
+  assetId: string,
+  kind: "Issue" | "Return" = "Issue",
+): Promise<Handover> {
+  const res = await apiFetch<{ token: string; code: string; handover: Record<string, unknown> }>(
+    "/handovers",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        assetId,
+        kind: kind.toUpperCase(),
+      }),
+    },
+  );
+  const h = normalizeBackendHandover({ ...res.handover, token: res.token, code: res.code });
+  emitStoreRefresh();
   return h;
 }
 
-export function closeHandover(token: string) {
-  commit({ ...db, handovers: db.handovers.map((h) => (h.token === token && isOpen(h) ? { ...h, state: "closed" } : h)) });
+export async function closeHandover(token: string, _byOperator = true): Promise<void> {
+  await apiFetch(`/handovers/${encodeURIComponent(token)}/close`, {
+    method: "POST",
+  });
+  emitStoreRefresh();
 }
 
-export function verifyCode(assetId: string, code: string): { ok: true; token: string } | { ok: false; error: "none" | "wrong" } {
-  const h = openHandoverFor(assetId);
-  if (!h) return { ok: false, error: "none" };
-  if (h.code !== code.trim()) return { ok: false, error: "wrong" };
-  if (h.state === "waiting") commit({ ...db, handovers: db.handovers.map((x) => (x.token === h.token ? { ...x, state: "scanned" } : x)) });
-  return { ok: true, token: h.token };
+export async function verifyCode(assetId: string, code: string): Promise<Handover> {
+  const cleanCode = code.replace(/\D/g, "");
+  const res = await apiFetch<{ ok: boolean; token: string }>("/public/handovers/verify", {
+    method: "POST",
+    public: true,
+    body: JSON.stringify({ assetId, code: cleanCode }),
+  });
+  const h = await handoverByToken(res.token);
+  if (!h) {
+    throw new Error("Handover could not be loaded.");
+  }
+  return h;
 }
 
-export const latestHandover = (assetId: string, d: DB = db) => d.handovers.find((h) => h.assetId === assetId);
-export const handoverByToken = (token: string, d: DB = db) => d.handovers.find((h) => h.token === token);
-
-export function submitEmployee(token: string, person: Omit<Person, "id">): boolean {
-  const h = handoverByToken(token);
-  if (!h || !isOpen(h)) return false;
-  commit({ ...db, handovers: db.handovers.map((x) => (x.token === token ? { ...x, state: "filled", person, submittedAt: iso(Date.now()) } : x)) });
-  return true;
+export function latestHandover(dbOrAssetId: DB | string, assetIdOrDb?: string | DB): Handover | undefined {
+  const db = typeof dbOrAssetId === "string" ? (typeof assetIdOrDb === "object" && assetIdOrDb ? assetIdOrDb : cachedDB) : dbOrAssetId;
+  const assetId = typeof dbOrAssetId === "string" ? dbOrAssetId : (typeof assetIdOrDb === "string" ? assetIdOrDb : "");
+  return db.handovers.find((h) => h.assetId === assetId);
 }
 
-export function approveHandover(token: string) {
-  const h = handoverByToken(token);
-  if (!h || h.state !== "filled" || !h.person) return;
-  const a = db.assets.find((x) => x.id === h.assetId);
-  if (!a) return;
-  if (h.kind === "return") { recordReturn(a.id, "Confirmed by the employee"); commit({ ...db, handovers: db.handovers.map((x) => (x.token === token ? { ...x, state: "approved" } : x)) }); return; }
-  let people = db.people;
-  let p = people.find((x) => x.employeeId.toLowerCase() === h.person!.employeeId.toLowerCase());
-  if (!p) { p = { id: "P" + Date.now(), ...h.person }; people = [...people, p]; }
-  else { const keep = p; p = { ...keep, ...h.person, id: keep.id }; people = people.map((x) => (x.id === keep.id ? p! : x)); }
+export async function handoverByToken(token: string): Promise<Handover | undefined> {
+  if (!token) return undefined;
+  const res = await apiFetch<Record<string, unknown>>(
+    `/public/handovers/${encodeURIComponent(token)}`,
+    { public: true },
+  );
+  const raw = (res.handover as Record<string, unknown> | undefined) ?? res;
+  return normalizeBackendHandover(raw);
+}
+
+export async function submitEmployee(token: string, emp: Omit<Person, "id">): Promise<Handover> {
+  const res = await apiFetch<Record<string, unknown>>(
+    `/public/handovers/${encodeURIComponent(token)}/submit`,
+    {
+      method: "POST",
+      public: true,
+      body: JSON.stringify(emp),
+    },
+  );
+  const raw = (res.handover as Record<string, unknown> | undefined) ?? res;
+  return normalizeBackendHandover(raw);
+}
+
+export async function approveHandover(token: string): Promise<Asset | undefined> {
+  const res = await apiFetch<{ ok: boolean; asset: unknown }>(
+    `/handovers/${encodeURIComponent(token)}/approve`,
+    {
+      method: "POST",
+    },
+  );
+  emitStoreRefresh();
+  return res.asset ? normalizeBackendAsset(res.asset) : undefined;
+}
+
+export async function rejectHandover(token: string, reason: string): Promise<Handover | undefined> {
+  const res = await apiFetch<{ ok: boolean; handover: Record<string, unknown> }>(
+    `/handovers/${encodeURIComponent(token)}/reject`,
+    {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    },
+  );
+  emitStoreRefresh();
+  return normalizeBackendHandover(res.handover);
+}
+
+export async function startFresh(): Promise<void> {
+  if (!DEV_DATA_TOOLS_ENABLED) {
+    throw new Error("Resetting data is disabled outside local development mode.");
+  }
+  await refreshDB();
+  emitStoreRefresh();
+}
+
+export async function loadSample(): Promise<void> {
+  if (!DEV_DATA_TOOLS_ENABLED) {
+    throw new Error("Loading sample data is disabled outside local development mode.");
+  }
+  await refreshDB();
+  emitStoreRefresh();
+}
+
+export function summary(input: DB | Asset[]) {
+  const assets = Array.isArray(input) ? input : input.assets;
+  const handovers = Array.isArray(input) ? [] : input.handovers;
   const now = Date.now();
-  const next: DB = {
-    ...db, people,
-    assets: db.assets.map((x) => (x.id === a.id ? { ...x, status: "Issued", holderId: p!.id, department: p!.department, issuedAt: iso(now), dueDate: iso(now + 30 * DAY) } : x)),
-    handovers: db.handovers.map((x) => (x.token === token ? { ...x, state: "approved" } : x)),
+  const total = assets.length;
+  const available = assets.filter((a) => a.status === "Available").length;
+  const issued = assets.filter((a) => a.status === "Issued").length;
+  const lost = assets.filter((a) => a.status === "Lost").length;
+  const damaged = assets.filter((a) => a.status === "Damaged").length;
+  const bad = lost + damaged;
+  const inactive = assets.filter((a) => a.status === "Inactive").length;
+  const sims = assets.filter((a) => a.type === "SIM").length;
+  const mobiles = assets.filter((a) => a.type === "Mobile").length;
+  const simPct = total ? Math.round((sims / total) * 100) : 0;
+  const overdue = assets.filter(
+    (a) => a.status === "Issued" && a.dueDate && Date.parse(a.dueDate) < now,
+  );
+  const waiting = handovers.filter((h) => liveState(h, now) === "filled");
+  return {
+    total,
+    available,
+    issued,
+    lost,
+    damaged,
+    bad,
+    inactive,
+    sims,
+    mobiles,
+    simPct,
+    mobPct: total ? 100 - simPct : 0,
+    overdue,
+    waiting,
   };
-  commit(withLog(next, "Asset issued", a.id, `Issued to ${p.name}, ${p.department} (${p.employeeId}). Details entered by the employee.`));
 }
-
-export function rejectHandover(token: string, reason: string) {
-  const h = handoverByToken(token);
-  if (!h || !isOpen(h)) return;
-  commit(withLog({ ...db, handovers: db.handovers.map((x) => (x.token === token ? { ...x, state: "rejected", reason } : x)) }, "Handover rejected", h.assetId, `${h.person?.name ?? "Employee"}: ${reason}`));
-}
-
-/* ---------- housekeeping ---------- */
-export function startFresh() { commit({ assets: [], people: [], log: [], handovers: [], seq: { SIM: 0, Mobile: 0 } }); }
-export function loadSample() { commit(seedDB()); }
-
-export const summary = (d: DB) => {
-  const count = (s: AssetStatus, t?: AssetType) => d.assets.filter((a) => a.status === s && (!t || a.type === t)).length;
-  const now = Date.now();
-  const overdue = d.assets.filter((a) => a.status === "Issued" && a.dueDate && Date.parse(a.dueDate) < now);
-  const waiting = d.handovers.filter((h) => liveState(h) === "filled");
-  return { total: d.assets.length, available: count("Available"), issued: count("Issued"), inactive: count("Inactive"), lost: count("Lost"), damaged: count("Damaged"), overdue, waiting, count };
-};

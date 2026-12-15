@@ -9,7 +9,7 @@ export default function QrCode({ text, size = 240, label = "QR code" }: { text: 
       .then((s) => { if (live) setSvg(s); });
     return () => { live = false; };
   }, [text]);
-  return <div role="img" aria-label={label} style={{ width: size, height: size, background: "#fff", display: "block", lineHeight: 0 }} dangerouslySetInnerHTML={{ __html: svg.replace("<svg ", `<svg width="${size}" height="${size}" `) }} />;
+  return <div role="img" aria-label={label} data-qr-text={text} style={{ width: size, height: size, background: "#fff", display: "block", lineHeight: 0 }} dangerouslySetInnerHTML={{ __html: svg.replace("<svg ", `<svg width="${size}" height="${size}" `) }} />;
 }
 
 export async function qrPngDataUrl(text: string, size = 600) {
