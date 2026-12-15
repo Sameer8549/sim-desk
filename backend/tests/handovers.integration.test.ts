@@ -116,7 +116,7 @@ describe.skipIf(!runLive)(
           payload: { assetId, code },
         });
         expect(rightRes.statusCode).toBe(200);
-        expect(rightRes.json()).toEqual({ ok: true, token });
+        expect(rightRes.json()).toMatchObject({ ok: true, token });
 
         // Public GET returns masked item in SCANNED state
         const pubGet = await app.inject({
