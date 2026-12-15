@@ -134,7 +134,7 @@ function Field({
   value: string;
   error?: string;
   optional?: boolean;
-  inputMode?: "text" | "tel";
+  inputMode?: "text" | "tel" | "numeric";
   onChange: (value: string) => void;
 }) {
   const id = label.toLowerCase().replaceAll(" ", "-");
@@ -215,22 +215,20 @@ function App() {
   });
 
   const loadHandover = useCallback(async () => {
-    if (!token) {
-      setLoading(false);
-      return;
-    }
     setLoading(true);
     setLoadError("");
     try {
-      const res = await apiFetch<{ defaultDueDate?: string } & Record<string, unknown>>(
-        `/public/handovers/${encodeURIComponent(token)}`,
-        { public: true },
-      );
+      const endpoint = token
+        ? `/public/handovers/${encodeURIComponent(token)}`
+        : "/public/handovers/session";
+      const res = await apiFetch<{ defaultDueDate?: string } & Record<string, unknown>>(endpoint, {
+        public: true,
+      });
       setHandover(normalizeBackendHandover(res));
       setDefaultDueDate(res.defaultDueDate);
     } catch (err) {
       const apiErr = err as ApiError;
-      if (apiErr.status === 410 || apiErr.status === 423 || apiErr.status === 404) {
+      if (apiErr.status === 401 || apiErr.status === 410 || apiErr.status === 423 || apiErr.status === 404) {
         setHandover(null);
         setLoadError(apiErr.message);
       } else {
@@ -266,7 +264,7 @@ function App() {
   }
 
   async function submit() {
-    if (!token) return;
+    if (!handover) return;
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       setSubmitted("offline");
       return;
@@ -274,7 +272,10 @@ function App() {
     setSubmitted("saving");
     setSubmitError("");
     try {
-      await apiFetch(`/public/handovers/${encodeURIComponent(token)}/submit`, {
+      const submitEndpoint = token
+        ? `/public/handovers/${encodeURIComponent(token)}/submit`
+        : "/public/handovers/session/submit";
+      await apiFetch(submitEndpoint, {
         method: "POST",
         public: true,
         body: JSON.stringify({
@@ -285,9 +286,10 @@ function App() {
           mobile: values.mobile,
         }),
       });
-      window.location.assign(
-        appPath(`/employee-after-submit/index.html?t=${encodeURIComponent(token)}&flow=${flowParam}&state=waiting`),
-      );
+      const q = [token ? `t=${encodeURIComponent(token)}` : "", `flow=${flowParam}`, "state=waiting"]
+        .filter(Boolean)
+        .join("&");
+      window.location.assign(appPath(`/employee-after-submit/index.html?${q}`));
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "The desk didn’t receive your form.");
       setSubmitted("error");
@@ -297,14 +299,14 @@ function App() {
   if (loading) {
     return <StatusPage eyebrow="Loading" title="Fetching item details…" body="Just a moment." />;
   }
-  if (!token || !handover) {
+  if (!handover) {
     return (
       <StatusPage
         eyebrow="Handover closed"
         title={loadError || "This handover is no longer open."}
         body="Ask the SIM desk to open a new handover."
-        action={token ? "Retry" : undefined}
-        onAction={token ? () => void loadHandover() : undefined}
+        action="Retry"
+        onAction={() => void loadHandover()}
       />
     );
   }
@@ -398,7 +400,7 @@ function App() {
               <Field
                 label="Your mobile number"
                 value={values.mobile}
-                inputMode="tel"
+                inputMode="numeric"
                 error={attempted ? errors.mobile : undefined}
                 onChange={(value) => update("mobile", value.replace(/\D/g, "").slice(0, 10))}
               />

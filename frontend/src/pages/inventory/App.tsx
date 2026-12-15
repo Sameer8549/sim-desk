@@ -617,6 +617,7 @@ function InventoryContent() {
               <div>
                 <strong>Asset QR</strong>
                 <p className="mono">{detail.id}</p>
+                <small className="mono qr-fallback-url">{detailQrUrl || handoverUrl(detail.id)}</small>
                 <div>
                   <button
                     onClick={async () => {

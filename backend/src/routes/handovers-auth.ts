@@ -1,9 +1,10 @@
-import { HandoverState, type PrismaClient } from "@prisma/client";
+import { HandoverState, TransferState, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Env } from "../config/env.js";
 import { verifyHandoverCodeHash } from "../lib/crypto.js";
 import type { HandoverEventBus } from "../lib/events.js";
+import { setHandoverSessionCookie } from "../lib/handover-session.js";
 
 const MAX_CODE_ATTEMPTS = 3;
 
@@ -30,15 +31,137 @@ export async function registerHandoverAuthRoutes(
   const verifyHandler = async (request: FastifyRequest, reply: FastifyReply) => {
     const { token, assetId, code } = verifyCodeBodySchema.parse(request.body);
 
-    const handover = await prisma.handover.findFirst({
-      where: token
-        ? { token }
-        : {
+    let handover = null;
+    let resolvedTransferRole: "release" | "receive" | undefined;
+    if (token) {
+      handover = await prisma.handover.findFirst({
+        where: { token },
+        include: {
+          releaseForTransfer: { select: { id: true } },
+          receiveForTransfer: { select: { id: true } },
+        },
+      });
+    } else if (assetId) {
+      const transferSession =
+        typeof prisma.transferSession?.findFirst === "function"
+          ? await prisma.transferSession.findFirst({
+              where: {
+                assetId,
+                state: {
+                  in: [
+                    TransferState.RELEASE_PENDING,
+                    TransferState.RECEIVE_PENDING,
+                    TransferState.READY_FOR_APPROVAL,
+                  ],
+                },
+              },
+              include: {
+                releaseHandover: {
+                  include: {
+                    releaseForTransfer: { select: { id: true } },
+                    receiveForTransfer: { select: { id: true } },
+                  },
+                },
+                receiveHandover: {
+                  include: {
+                    releaseForTransfer: { select: { id: true } },
+                    receiveForTransfer: { select: { id: true } },
+                  },
+                },
+              },
+              orderBy: { createdAt: "desc" },
+            })
+          : null;
+
+      if (transferSession) {
+        if (transferSession.state === TransferState.RELEASE_PENDING) {
+          handover = transferSession.releaseHandover;
+          resolvedTransferRole = "release";
+        } else {
+          handover = transferSession.receiveHandover;
+          resolvedTransferRole = "receive";
+        }
+      } else {
+        handover = await prisma.handover.findFirst({
+          where: {
             assetId,
             state: { in: [HandoverState.WAITING, HandoverState.SCANNED, HandoverState.LOCKED] },
           },
-      orderBy: { createdAt: "desc" },
-    });
+          include: {
+            releaseForTransfer: { select: { id: true } },
+            receiveForTransfer: { select: { id: true } },
+          },
+          orderBy: { createdAt: "desc" },
+        });
+      }
+    }
+
+    if (!handover && assetId && typeof prisma.handoverItem?.findFirst === "function") {
+      const item = await prisma.handoverItem.findFirst({
+        where: {
+          assetId,
+          batch: {
+            state: { in: [HandoverState.WAITING, HandoverState.SCANNED, HandoverState.LOCKED] },
+          },
+        },
+        include: { batch: true },
+        orderBy: { createdAt: "desc" },
+      });
+      if (item?.batch) {
+        const batch = item.batch;
+        if (batch.state === HandoverState.LOCKED) {
+          return reply.status(423).send({ ok: false, error: "locked", attemptsRemaining: 0 });
+        }
+        if (batch.expiresAt.getTime() <= Date.now()) {
+          await prisma.handoverBatch.update({
+            where: { id: batch.id },
+            data: { state: HandoverState.EXPIRED },
+          });
+          return reply.status(410).send({ ok: false, error: "expired" });
+        }
+        if (!verifyHandoverCodeHash(code, batch.codeHash)) {
+          const nextAttempts = batch.attempts + 1;
+          const locked = nextAttempts >= MAX_CODE_ATTEMPTS;
+          await prisma.handoverBatch.update({
+            where: { id: batch.id },
+            data: {
+              attempts: nextAttempts,
+              ...(locked ? { state: HandoverState.LOCKED } : {}),
+            },
+          });
+          if (locked) {
+            return reply.status(423).send({ ok: false, error: "locked", attemptsRemaining: 0 });
+          }
+          return reply.status(400).send({
+            ok: false,
+            error: "wrong",
+            attemptsRemaining: MAX_CODE_ATTEMPTS - nextAttempts,
+          });
+        }
+        if (batch.state === HandoverState.WAITING) {
+          await prisma.$transaction(async (tx) => {
+            await tx.handoverBatch.update({
+              where: { id: batch.id },
+              data: { state: HandoverState.SCANNED },
+            });
+            await tx.handoverItem.updateMany({
+              where: { batchId: batch.id, state: HandoverState.WAITING },
+              data: { state: HandoverState.SCANNED },
+            });
+          });
+          eventBus?.emit({
+            event: "handover.scanned",
+            token: batch.token,
+            assetId,
+            kind: batch.kind,
+            state: HandoverState.SCANNED,
+            expiresAt: batch.expiresAt.toISOString(),
+          });
+        }
+        setHandoverSessionCookie(reply, batch.token, env);
+        return reply.status(200).send({ ok: true, token: batch.token, kind: batch.kind });
+      }
+    }
 
     if (!handover) {
       return reply.status(404).send({ ok: false, error: "none" });
@@ -129,7 +252,21 @@ export async function registerHandoverAuthRoutes(
       });
     }
 
-    return reply.status(200).send({ ok: true, token: handover.token });
+    setHandoverSessionCookie(reply, handover.token, env);
+    const transferRole =
+      resolvedTransferRole ??
+      (handover.releaseForTransfer
+        ? "release"
+        : handover.receiveForTransfer
+          ? "receive"
+          : undefined);
+
+    return reply.status(200).send({
+      ok: true,
+      token: handover.token,
+      kind: handover.kind,
+      ...(transferRole ? { transferRole } : {}),
+    });
   };
 
   const routeConfig = {

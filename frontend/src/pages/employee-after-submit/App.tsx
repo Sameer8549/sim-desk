@@ -48,18 +48,17 @@ function App() {
   const token = useMemo(() => new URLSearchParams(window.location.search).get("t") || "", []);
 
   const [handover, setHandover] = useState<Handover | null>(null);
-  const [status, setStatus] = useState<Status>(token ? "loading" : "error");
-  const [errorMsg, setErrorMsg] = useState(token ? "" : "Missing handover link.");
+  const [status, setStatus] = useState<Status>("loading");
+  const [errorMsg, setErrorMsg] = useState("");
   const [now, setNow] = useState(Date.now());
   const [reminded, setReminded] = useState(false);
 
   const loadState = useCallback(async () => {
-    if (!token) return;
     try {
-      const res = await apiFetch<Record<string, unknown>>(
-        `/public/handovers/${encodeURIComponent(token)}`,
-        { public: true },
-      );
+      const endpoint = token
+        ? `/public/handovers/${encodeURIComponent(token)}`
+        : "/public/handovers/session";
+      const res = await apiFetch<Record<string, unknown>>(endpoint, { public: true });
       const h = normalizeBackendHandover(res);
       setHandover(h);
       if (h.state === "approved") setStatus("approved");
@@ -77,11 +76,11 @@ function App() {
   }, [loadState]);
 
   useEventStream(
-    token ? `/public/handovers/${encodeURIComponent(token)}/events` : null,
+    token ? `/public/handovers/${encodeURIComponent(token)}/events` : "/public/handovers/session/events",
     useCallback(() => {
       void loadState();
     }, [loadState]),
-    { withCredentials: false, enabled: Boolean(token) },
+    { withCredentials: !token, enabled: true },
   );
 
   useEffect(() => {
@@ -146,11 +145,9 @@ function App() {
             <span className="after-kicker">Connection issue</span>
             <h1>{errorMsg || "Could not load status."}</h1>
           </div>
-          {token && (
-            <button className="after-button" onClick={() => void loadState()}>
-              Retry
-            </button>
-          )}
+          <button className="after-button" onClick={() => void loadState()}>
+            Retry
+          </button>
           <QuietContact label="Need help? Contact the SIM desk" />
         </main>
       )}

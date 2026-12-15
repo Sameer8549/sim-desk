@@ -3,7 +3,7 @@ import logo from "../../assets/hkbk-logo.png";
 import OperatorAuthGate, { FetchErrorBanner, OperatorBadge } from "../../components/OperatorAuthGate";
 import QrCode from "../../lib/QrCode";
 import { apiFetch } from "../../lib/api";
-import { appPath, maskedIdentifier, onHandoverEvent, setAssetStatus, useDB, type Asset } from "../../lib/store";
+import { appPath, handoverUrl, maskedIdentifier, onHandoverEvent, publicAppUrl, setAssetStatus, useDB, type Asset } from "../../lib/store";
 
 type IconName =
   | "home"
@@ -94,9 +94,13 @@ function toRowAsset(a: Asset): RowAsset {
   };
 }
 
-function transferStepUrl(mode: "transfer-release" | "transfer-receive", token: string): string {
-  if (typeof window === "undefined") return "";
-  return `${window.location.origin}/employee-return-transfer/index.html?mode=${mode}&t=${encodeURIComponent(token)}`;
+function transferStepUrl(
+  mode: "transfer-release" | "transfer-receive",
+  token: string,
+  assetId?: string,
+): string {
+  if (assetId) return handoverUrl(assetId);
+  return `${publicAppUrl()}/employee-return-transfer/index.html?mode=${mode}&t=${encodeURIComponent(token)}`;
 }
 
 function TransferContent() {
@@ -463,9 +467,9 @@ function TransferContent() {
                     <QrCode
                       text={
                         stage === "release" && releaseInfo
-                          ? transferStepUrl("transfer-release", releaseInfo.token)
+                          ? transferStepUrl("transfer-release", releaseInfo.token, selected?.id)
                           : receiveInfo
-                            ? transferStepUrl("transfer-receive", receiveInfo.token)
+                            ? transferStepUrl("transfer-receive", receiveInfo.token, selected?.id)
                             : ""
                       }
                       size={220}

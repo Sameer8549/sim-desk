@@ -366,11 +366,15 @@ export function appPath(p: string): string {
   return p.startsWith("/") ? p : `/${p}`;
 }
 
-export function handoverUrl(assetId: string, token?: string): string {
-  if (typeof window === "undefined") return "";
-  const origin = window.location.origin;
-  const base = `${origin}/employee-arrival/index.html?a=${encodeURIComponent(assetId)}`;
-  return token ? `${base}&t=${encodeURIComponent(token)}` : base;
+export function publicAppUrl(): string {
+  const configured = (import.meta.env.VITE_PUBLIC_APP_URL ?? "").trim().replace(/\/$/, "");
+  if (configured) return configured;
+  if (import.meta.env.DEV) return "http://localhost:8443";
+  throw new Error("VITE_PUBLIC_APP_URL is required");
+}
+
+export function handoverUrl(assetId: string, _token?: string): string {
+  return `${publicAppUrl()}/s/${encodeURIComponent(assetId)}`;
 }
 
 export async function logAction(

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import logo from "../../assets/hkbk-logo.png";
-import { ApiError, apiFetch } from "../../lib/api";
+import { ApiError, apiFetch, apiUrl } from "../../lib/api";
 import { appPath } from "../../lib/store";
 
 type FrameState =
   | "opening"
+  | "not-found"
   | "no-handover"
   | "expired"
   | "used"
@@ -127,7 +128,7 @@ function Verify({
 }: {
   assetId: string | null;
   presetToken: string | null;
-  onVerified: (token: string) => void;
+  onVerified: (result: { token: string; useCookie: boolean; kind?: string; transferRole?: string }) => void;
   onLocked: () => void;
   onExpired: () => void;
 }) {
@@ -156,7 +157,12 @@ function Verify({
     setSubmitting(true);
     setErrMsg("");
     try {
-      const res = await apiFetch<{ ok: boolean; token: string }>("/public/handovers/verify", {
+      const res = await apiFetch<{
+        ok: boolean;
+        token: string;
+        kind?: string;
+        transferRole?: string;
+      }>("/public/handovers/verify", {
         method: "POST",
         public: true,
         body: JSON.stringify({
@@ -166,7 +172,22 @@ function Verify({
         }),
       });
       if (res.ok) {
-        onVerified(res.token);
+        let useCookie = false;
+        try {
+          const cookieProbe = await fetch(apiUrl("/public/handovers/session"), {
+            method: "GET",
+            credentials: "include",
+          });
+          useCookie = cookieProbe.ok;
+        } catch {
+          useCookie = false;
+        }
+        onVerified({
+          token: res.token,
+          useCookie,
+          kind: res.kind,
+          transferRole: res.transferRole,
+        });
         return;
       }
     } catch (err) {
@@ -250,15 +271,38 @@ function App() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
   const assetId = params.get("a");
   const presetToken = params.get("t");
+  const stateParam = params.get("state");
+  const flowParam = params.get("flow");
 
-  const [frame, setFrame] = useState<FrameState>(assetId ? "opening" : presetToken ? "verify" : "no-handover");
+  const initialFrame: FrameState =
+    stateParam === "not-found"
+      ? "not-found"
+      : stateParam === "none"
+        ? "no-handover"
+        : stateParam === "expired"
+          ? "expired"
+          : stateParam === "locked"
+            ? "locked"
+            : stateParam === "completed"
+              ? "used"
+              : assetId
+                ? "opening"
+                : presetToken
+                  ? "verify"
+                  : "not-found";
+
+  const [frame, setFrame] = useState<FrameState>(initialFrame);
   const [token, setToken] = useState(presetToken || "");
+  const [useCookieSession, setUseCookieSession] = useState(false);
   const [kind, setKind] = useState<string>("ISSUE");
   const [loadError, setLoadError] = useState("");
 
   const checkStatus = useCallback(async () => {
+    if (stateParam) {
+      return;
+    }
     if (!assetId) {
-      setFrame(presetToken ? "verify" : "no-handover");
+      setFrame(presetToken ? "verify" : "not-found");
       return;
     }
     setFrame("opening");
@@ -278,13 +322,21 @@ function App() {
       setLoadError(err instanceof Error ? err.message : "Could not check handover status.");
       setFrame("error");
     }
-  }, [assetId, presetToken]);
+  }, [assetId, presetToken, stateParam]);
 
   useEffect(() => {
     void checkStatus();
   }, [checkStatus]);
 
   if (frame === "opening") return <Opening />;
+  if (frame === "not-found") {
+    return (
+      <MessageScreen
+        eyebrow="Handover link"
+        title="We couldn’t find an active handover link here. Check the label or ask the SIM desk for help."
+      />
+    );
+  }
   if (frame === "error") {
     return (
       <MessageScreen
@@ -298,31 +350,36 @@ function App() {
   if (frame === "no-handover") {
     return (
       <MessageScreen
-        eyebrow="Handover not open"
-        title="The desk hasn’t opened a handover for this item. Ask the SIM desk to open one."
-        action="Try again"
-        onAction={() => void checkStatus()}
+        eyebrow={assetId ? `No open handover · ${assetId}` : "Handover not open"}
+        title="No handover is open for this item. Ask the SIM desk to open one."
+        action={assetId ? "Try again" : undefined}
+        onAction={assetId ? () => window.location.assign(`/s/${encodeURIComponent(assetId)}`) : undefined}
       />
     );
   }
   if (frame === "expired") {
     return (
       <MessageScreen
-        eyebrow="Code expired"
+        eyebrow={assetId ? `Code expired · ${assetId}` : "Code expired"}
         title="This handover expired. Ask the desk for a new code."
-        action="Try again"
-        onAction={() => void checkStatus()}
+        action={assetId ? "Try again" : undefined}
+        onAction={assetId ? () => window.location.assign(`/s/${encodeURIComponent(assetId)}`) : undefined}
       />
     );
   }
   if (frame === "used") {
-    return <MessageScreen eyebrow="Already complete" title="This item was already received." />;
+    return (
+      <MessageScreen
+        eyebrow={assetId ? `Already complete · ${assetId}` : "Already complete"}
+        title="This item was already received."
+      />
+    );
   }
   if (frame === "locked") {
     return (
       <MessageScreen
-        eyebrow="Verification locked"
-        title="Too many tries, or the handover closed. Ask the desk for a new handover."
+        eyebrow={assetId ? `Verification locked · ${assetId}` : "Verification locked"}
+        title="This handover is locked after too many wrong tries. Ask the desk for a new handover."
       />
     );
   }
@@ -330,11 +387,15 @@ function App() {
     return (
       <Verified
         onComplete={() => {
-          const target =
-            kind === "RETURN"
-              ? `/employee-return-transfer/index.html?mode=return&t=${encodeURIComponent(token)}`
-              : `/employee-receive/index.html?t=${encodeURIComponent(token)}`;
-          window.location.assign(appPath(target));
+          const isTransferReceive = kind === "TRANSFER" || flowParam === "transfer-receive";
+          const tokenQuery = useCookieSession ? "" : `t=${encodeURIComponent(token)}`;
+          if (kind === "RETURN") {
+            const q = ["mode=return", tokenQuery].filter(Boolean).join("&");
+            window.location.assign(appPath(`/employee-return-transfer/index.html?${q}`));
+            return;
+          }
+          const q = [tokenQuery, isTransferReceive ? "flow=transfer" : ""].filter(Boolean).join("&");
+          window.location.assign(appPath(q ? `/employee-receive/index.html?${q}` : "/employee-receive/index.html"));
         }}
       />
     );
@@ -343,8 +404,10 @@ function App() {
     <Verify
       assetId={assetId}
       presetToken={presetToken}
-      onVerified={(t) => {
-        setToken(t);
+      onVerified={(result) => {
+        setToken(result.token);
+        setUseCookieSession(result.useCookie);
+        if (result.kind) setKind(result.kind);
         setFrame("verified");
       }}
       onLocked={() => setFrame("locked")}

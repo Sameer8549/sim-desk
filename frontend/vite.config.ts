@@ -1,4 +1,4 @@
-import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type HtmlTagDescriptor, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import fs from 'node:fs'
@@ -8,9 +8,20 @@ import siteConfiguration from './.figma/make/site.json'
 
 
 // Vite config — https://vitejs.dev/config/
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   // .figma/make/deploy-preview passes `--mode development` for cached-preview builds.
   const emitSourcemaps = mode === 'development'
+  const fileEnv = loadEnv(mode, process.cwd(), 'VITE_')
+  const publicAppUrl = (process.env.VITE_PUBLIC_APP_URL ?? fileEnv.VITE_PUBLIC_APP_URL ?? '').trim()
+
+  if (command === 'build' && mode === 'production') {
+    if (!publicAppUrl) {
+      throw new Error('VITE_PUBLIC_APP_URL is required in production builds.')
+    }
+    if (/^https?:\/\/localhost(?::\d+)?(?:\/|$)/i.test(publicAppUrl)) {
+      throw new Error(`VITE_PUBLIC_APP_URL must not start with http://localhost in production builds (got "${publicAppUrl}").`)
+    }
+  }
 
   return {
     base: process.env.FIGMA_PUBLIC_URL ? `${process.env.FIGMA_PUBLIC_URL}/` : '/',
@@ -72,6 +83,10 @@ react(),
           changeOrigin: true,
           rewrite: (reqPath) => reqPath.replace(/^\/api/, ''),
         },
+        '/s': {
+          target: process.env.VITE_DEV_PROXY_TARGET || 'http://127.0.0.1:3001',
+          changeOrigin: true,
+        },
       },
       // Tool files are separate from application source and must not trigger preview updates.
       watch: {
@@ -86,6 +101,10 @@ react(),
           target: process.env.VITE_DEV_PROXY_TARGET || 'http://127.0.0.1:3001',
           changeOrigin: true,
           rewrite: (reqPath) => reqPath.replace(/^\/api/, ''),
+        },
+        '/s': {
+          target: process.env.VITE_DEV_PROXY_TARGET || 'http://127.0.0.1:3001',
+          changeOrigin: true,
         },
       },
     },

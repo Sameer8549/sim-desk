@@ -3,7 +3,7 @@ import logo from "../../assets/hkbk-logo.png";
 import OperatorAuthGate, { FetchErrorBanner, OperatorBadge } from "../../components/OperatorAuthGate";
 import QrCode from "../../lib/QrCode";
 import { apiFetch } from "../../lib/api";
-import { appPath, onHandoverEvent, setAssetStatus } from "../../lib/store";
+import { appPath, handoverUrl, onHandoverEvent, publicAppUrl, setAssetStatus } from "../../lib/store";
 
 type IconName =
   | "home"
@@ -107,9 +107,9 @@ function fmtShortDate(iso?: string | null): string {
   return new Date(iso).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 }
 
-function returnUrlForToken(token: string): string {
-  if (typeof window === "undefined") return "";
-  return `${window.location.origin}/employee-return-transfer/index.html?mode=return&t=${encodeURIComponent(token)}`;
+function returnUrlForToken(token: string, primaryAssetId?: string): string {
+  if (primaryAssetId) return handoverUrl(primaryAssetId);
+  return `${publicAppUrl()}/employee-return-transfer/index.html?mode=return&t=${encodeURIComponent(token)}`;
 }
 
 function ReturnContent() {
@@ -828,7 +828,7 @@ function ReturnContent() {
             {dialogState === "waiting" && (
               <div className="waiting-view">
                 <div className="qr-wrap">
-                  <QrCode text={returnUrlForToken(batchInfo.token)} size={220} label="Return handover QR" />
+                  <QrCode text={returnUrlForToken(batchInfo.token, selected[0])} size={220} label="Return handover QR" />
                   <div className="countdown">
                     <strong>{formatTime(seconds)}</strong>
                     <span>remaining</span>

@@ -6,7 +6,7 @@ import {
   ReturnCondition,
   type PrismaClient,
 } from "@prisma/client";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { randomInt } from "node:crypto";
 import { z } from "zod";
 import type { Env } from "../config/env.js";
@@ -24,6 +24,7 @@ import {
   ladderSettingsSchema,
 } from "../lib/ladder.js";
 import { maskAssetResponse, maskNumber } from "../lib/masking.js";
+import { readHandoverTokenFromCookie, setHandoverSessionCookie } from "../lib/handover-session.js";
 import { makeRequireOperator, requireCsrf } from "../lib/session-guard.js";
 import { NotificationRuleError, type NotificationService } from "../notifications/service.js";
 import type { NotificationTemplateName } from "../notifications/templates.js";
@@ -324,13 +325,13 @@ export async function registerReturnRoutes(
         });
       }
 
+      setHandoverSessionCookie(reply, batch.token, env);
       return reply.status(200).send({ ok: true, token: batch.token });
     },
   );
 
-  app.get("/public/returns/:token", async (request, reply) => {
-    const { token } = tokenParamSchema.parse(request.params);
-    const batch = await prisma.handoverBatch.findUnique({
+  const getPublicReturnByToken = async (token: string, reply: FastifyReply) => {
+    let batch = await prisma.handoverBatch.findUnique({
       where: { token },
       include: {
         items: {
@@ -339,6 +340,35 @@ export async function registerReturnRoutes(
         },
       },
     });
+
+    if (!batch) {
+      const handover = await prisma.handover.findUnique({
+        where: { token },
+        include: {
+          batch: {
+            include: {
+              items: {
+                include: { asset: true },
+                orderBy: { createdAt: "asc" },
+              },
+            },
+          },
+          asset: { include: { holder: true } },
+        },
+      });
+      if (handover?.batch) {
+        batch = {
+          ...handover.batch,
+          token: handover.token,
+          submittedName: handover.submittedName ?? handover.asset.holder?.name ?? null,
+          submittedEmployeeId:
+            handover.submittedEmployeeId ?? handover.asset.holder?.employeeId ?? null,
+          submittedDepartment:
+            handover.submittedDepartment ?? handover.asset.holder?.department ?? null,
+          submittedMobile: handover.submittedMobile ?? handover.asset.holder?.mobile ?? null,
+        };
+      }
+    }
 
     if (!batch) {
       return reply.status(404).send({ error: "Return handover not found" });
@@ -365,7 +395,122 @@ export async function registerReturnRoutes(
         asset: maskAssetResponse(item.asset),
       })),
     };
+  };
+
+  app.get("/public/returns/session", async (request, reply) => {
+    const token = readHandoverTokenFromCookie(request, env);
+    if (!token) {
+      return reply.status(401).send({ error: "Handover session missing or expired" });
+    }
+    return getPublicReturnByToken(token, reply);
   });
+
+  app.get("/public/returns/:token", async (request, reply) => {
+    const { token } = tokenParamSchema.parse(request.params);
+    return getPublicReturnByToken(token, reply);
+  });
+
+  const confirmPublicReturnByToken = async (token: string, reply: FastifyReply) => {
+    const now = new Date();
+    let batch = await prisma.handoverBatch.findUnique({
+      where: { token },
+      include: { items: { select: { assetId: true } } },
+    });
+    let linkedHandoverToken = token;
+
+    if (!batch) {
+      const handover = await prisma.handover.findUnique({
+        where: { token },
+        include: {
+          batch: {
+            include: { items: { select: { assetId: true } } },
+          },
+        },
+      });
+      if (handover?.batch) {
+        batch = handover.batch;
+        linkedHandoverToken = handover.token;
+      }
+    }
+
+    if (!batch) {
+      return reply.status(404).send({ error: "Return handover not found" });
+    }
+    if (batch.expiresAt.getTime() <= now.getTime()) {
+      await prisma.handoverBatch.updateMany({
+        where: {
+          id: batch.id,
+          state: { in: [HandoverState.WAITING, HandoverState.SCANNED, HandoverState.FILLED] },
+        },
+        data: { state: HandoverState.EXPIRED },
+      });
+      return reply.status(410).send({ error: "Return handover has expired." });
+    }
+
+    const claimed = await prisma.$transaction(async (tx) => {
+      const res = await tx.handoverBatch.updateMany({
+        where: {
+          id: batch.id,
+          state: { in: [HandoverState.WAITING, HandoverState.SCANNED] },
+          expiresAt: { gt: now },
+        },
+        data: {
+          state: HandoverState.FILLED,
+          submittedAt: now,
+        },
+      });
+      if (res.count === 0) return false;
+      await tx.handoverItem.updateMany({
+        where: { batchId: batch.id },
+        data: { state: HandoverState.FILLED },
+      });
+      await tx.handover.updateMany({
+        where: {
+          batchId: batch.id,
+          state: { in: [HandoverState.WAITING, HandoverState.SCANNED] },
+        },
+        data: {
+          state: HandoverState.FILLED,
+          submittedAt: now,
+        },
+      });
+      return true;
+    });
+
+    if (!claimed) {
+      return reply.status(409).send({ error: "Return handover was already confirmed or closed." });
+    }
+
+    eventBus.emit({
+      event: "handover.submitted",
+      token: linkedHandoverToken,
+      assetId: batch.items[0]?.assetId ?? "",
+      kind: HandoverKind.RETURN,
+      state: HandoverState.FILLED,
+      expiresAt: batch.expiresAt.toISOString(),
+    });
+
+    return reply.status(200).send({ ok: true, state: HandoverState.FILLED });
+  };
+
+  app.post(
+    "/public/returns/session/confirm",
+    {
+      config: {
+        rateLimit: {
+          max: env.LOGIN_RATE_LIMIT_MAX * 2,
+          timeWindow: env.LOGIN_RATE_LIMIT_WINDOW_MS,
+        },
+      },
+    },
+    async (request, reply) => {
+      const token = readHandoverTokenFromCookie(request, env);
+      if (!token) {
+        return reply.status(401).send({ error: "Handover session missing or expired" });
+      }
+      return confirmPublicReturnByToken(token, reply);
+    },
+  );
 
   app.post(
     "/public/returns/:token/confirm",
@@ -379,62 +524,7 @@ export async function registerReturnRoutes(
     },
     async (request, reply) => {
       const { token } = tokenParamSchema.parse(request.params);
-      const now = new Date();
-      const batch = await prisma.handoverBatch.findUnique({
-        where: { token },
-        include: { items: { select: { assetId: true } } },
-      });
-
-      if (!batch) {
-        return reply.status(404).send({ error: "Return handover not found" });
-      }
-      if (batch.expiresAt.getTime() <= now.getTime()) {
-        await prisma.handoverBatch.updateMany({
-          where: {
-            id: batch.id,
-            state: { in: [HandoverState.WAITING, HandoverState.SCANNED, HandoverState.FILLED] },
-          },
-          data: { state: HandoverState.EXPIRED },
-        });
-        return reply.status(410).send({ error: "Return handover has expired." });
-      }
-
-      const claimed = await prisma.$transaction(async (tx) => {
-        const res = await tx.handoverBatch.updateMany({
-          where: {
-            id: batch.id,
-            state: { in: [HandoverState.WAITING, HandoverState.SCANNED] },
-            expiresAt: { gt: now },
-          },
-          data: {
-            state: HandoverState.FILLED,
-            submittedAt: now,
-          },
-        });
-        if (res.count === 0) return false;
-        await tx.handoverItem.updateMany({
-          where: { batchId: batch.id },
-          data: { state: HandoverState.FILLED },
-        });
-        return true;
-      });
-
-      if (!claimed) {
-        return reply
-          .status(409)
-          .send({ error: "Return handover was already confirmed or closed." });
-      }
-
-      eventBus.emit({
-        event: "handover.submitted",
-        token: batch.token,
-        assetId: batch.items[0]?.assetId ?? "",
-        kind: HandoverKind.RETURN,
-        state: HandoverState.FILLED,
-        expiresAt: batch.expiresAt.toISOString(),
-      });
-
-      return reply.status(200).send({ ok: true, state: HandoverState.FILLED });
+      return confirmPublicReturnByToken(token, reply);
     },
   );
 

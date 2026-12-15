@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import logo from "../../assets/hkbk-logo.png";
-import { ApiError, apiFetch, useEventStream } from "../../lib/api";
+import { ApiError, apiFetch, apiUrl, useEventStream } from "../../lib/api";
 import { appPath } from "../../lib/store";
 
 type Condition = "Good" | "Damaged";
@@ -106,9 +106,11 @@ function Message({
 
 function CodeVerifyCard({
   heading,
+  assetId,
   onVerify,
 }: {
   heading: string;
+  assetId?: string | null;
   onVerify: (code: string) => Promise<void>;
 }) {
   const [code, setCode] = useState("");
@@ -134,7 +136,7 @@ function CodeVerifyCard({
       <main>
         <section className="transfer-screen">
           <div className="screen-heading">
-            <span>Confirm code</span>
+            <span>{assetId ? `Confirm code · ${assetId}` : "Confirm code"}</span>
             <h1>{heading}</h1>
           </div>
           <div className="transfer-card">
@@ -143,6 +145,7 @@ function CodeVerifyCard({
               <input
                 type="text"
                 inputMode="numeric"
+                autoComplete="one-time-code"
                 maxLength={6}
                 value={code}
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
@@ -197,10 +200,12 @@ function TransferStepFlow({
     setError("");
     setLoading(true);
     try {
-      const res = await apiFetch<{ state: string; asset: typeof asset }>(
-        `/public/handovers/${encodeURIComponent(token)}`,
-        { public: true },
-      );
+      const endpoint = token
+        ? `/public/handovers/${encodeURIComponent(token)}`
+        : "/public/handovers/session";
+      const res = await apiFetch<{ state: string; asset: typeof asset }>(endpoint, {
+        public: true,
+      });
       setHandoverState(res.state);
       setAsset(res.asset);
     } catch (err) {
@@ -219,7 +224,7 @@ function TransferStepFlow({
       await apiFetch("/public/handovers/verify", {
         method: "POST",
         public: true,
-        body: JSON.stringify({ token, code }),
+        body: JSON.stringify({ ...(token ? { token } : {}), code }),
       });
       await loadHandover();
     } catch (err) {
@@ -235,14 +240,18 @@ function TransferStepFlow({
   async function confirmRelease() {
     setBusy(true);
     try {
-      await apiFetch(`/public/handovers/${encodeURIComponent(token)}/submit`, {
+      const submitEndpoint = token
+        ? `/public/handovers/${encodeURIComponent(token)}/submit`
+        : "/public/handovers/session/submit";
+      await apiFetch(submitEndpoint, {
         method: "POST",
         public: true,
         body: JSON.stringify({ confirmRelease: true }),
       });
-      window.location.assign(
-        appPath(`/employee-after-submit/index.html?t=${encodeURIComponent(token)}&flow=transfer&state=waiting`),
-      );
+      const q = [token ? `t=${encodeURIComponent(token)}` : "", "flow=transfer", "state=waiting"]
+        .filter(Boolean)
+        .join("&");
+      window.location.assign(appPath(`/employee-after-submit/index.html?${q}`));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not submit release.");
     } finally {
@@ -349,15 +358,16 @@ function TransferStepFlow({
           </div>
           <div className="bottom-action">
             <Button
-              onClick={() =>
-                window.location.assign(
-                  appPath(
-                    `/employee-receive/index.html?t=${encodeURIComponent(token)}&flow=transfer${
-                      asset.holder?.name ? `&from=${encodeURIComponent(asset.holder.name)}` : ""
-                    }`,
-                  ),
-                )
-              }
+              onClick={() => {
+                const q = [
+                  token ? `t=${encodeURIComponent(token)}` : "",
+                  "flow=transfer",
+                  asset.holder?.name ? `from=${encodeURIComponent(asset.holder.name)}` : "",
+                ]
+                  .filter(Boolean)
+                  .join("&");
+                window.location.assign(appPath(`/employee-receive/index.html?${q}`));
+              }}
             >
               Continue
             </Button>
@@ -381,6 +391,9 @@ function BatchReturnFlow({ token }: { token: string }) {
     setError("");
     setLoading(true);
     try {
+      const endpoint = token
+        ? `/public/returns/${encodeURIComponent(token)}`
+        : "/public/returns/session";
       const res = await apiFetch<{
         state: string;
         employee: { name: string };
@@ -396,7 +409,7 @@ function BatchReturnFlow({ token }: { token: string }) {
             device: string | null;
           };
         }>;
-      }>(`/public/returns/${encodeURIComponent(token)}`, { public: true });
+      }>(endpoint, { public: true });
       setBatchState(res.state);
       setEmployeeName(res.employee.name);
       setItems(
@@ -423,7 +436,9 @@ function BatchReturnFlow({ token }: { token: string }) {
   }, [loadBatch]);
 
   useEventStream(
-    `/public/handovers/${encodeURIComponent(token)}/events`,
+    token
+      ? `/public/handovers/${encodeURIComponent(token)}/events`
+      : "/public/handovers/session/events",
     useCallback(
       (payload) => {
         if (payload.state) setBatchState(payload.state);
@@ -431,7 +446,7 @@ function BatchReturnFlow({ token }: { token: string }) {
       },
       [loadBatch],
     ),
-    { withCredentials: false, enabled: Boolean(token) },
+    { withCredentials: !token, enabled: true },
   );
 
   async function verifyCode(code: string) {
@@ -439,7 +454,7 @@ function BatchReturnFlow({ token }: { token: string }) {
       await apiFetch("/public/returns/verify", {
         method: "POST",
         public: true,
-        body: JSON.stringify({ token, code }),
+        body: JSON.stringify({ ...(token ? { token } : {}), code }),
       });
       await loadBatch();
     } catch (err) {
@@ -455,7 +470,10 @@ function BatchReturnFlow({ token }: { token: string }) {
   async function confirmReturn() {
     setBusy(true);
     try {
-      await apiFetch(`/public/returns/${encodeURIComponent(token)}/confirm`, {
+      const endpoint = token
+        ? `/public/returns/${encodeURIComponent(token)}/confirm`
+        : "/public/returns/session/confirm";
+      await apiFetch(endpoint, {
         method: "POST",
         public: true,
         body: JSON.stringify({}),
@@ -767,13 +785,124 @@ function CapabilityReturnFlow({ capToken, requestedItem }: { capToken: string; r
   );
 }
 
+function AssetQrArrivalFlow({
+  assetId,
+  flow,
+}: {
+  assetId: string;
+  flow: "return" | "transfer-release" | "transfer-receive";
+}) {
+  const [verified, setVerified] = useState<{
+    token: string;
+    useCookie: boolean;
+    transferRole?: string;
+    kind?: string;
+  } | null>(null);
+  const [terminalState, setTerminalState] = useState<"expired" | "locked" | null>(null);
+
+  async function verifyByAsset(code: string) {
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        token: string;
+        kind?: string;
+        transferRole?: string;
+      }>("/public/handovers/verify", {
+        method: "POST",
+        public: true,
+        body: JSON.stringify({ assetId, code }),
+      });
+      if (res.ok) {
+        let useCookie = false;
+        try {
+          const probe = await fetch(
+            apiUrl(res.kind === "RETURN" ? "/public/returns/session" : "/public/handovers/session"),
+            { method: "GET", credentials: "include" },
+          );
+          useCookie = probe.ok;
+        } catch {
+          useCookie = false;
+        }
+        setVerified({
+          token: res.token,
+          useCookie,
+          kind: res.kind,
+          transferRole: res.transferRole,
+        });
+      }
+    } catch (err) {
+      const apiErr = err as ApiError;
+      const payload = (apiErr.payload ?? {}) as { attemptsRemaining?: number; error?: string };
+      if (apiErr.status === 423 || payload.error === "locked") {
+        setTerminalState("locked");
+        return;
+      }
+      if (apiErr.status === 410 || payload.error === "expired") {
+        setTerminalState("expired");
+        return;
+      }
+      if (apiErr.status === 400 && payload.error === "wrong") {
+        throw new Error(`Wrong code. ${payload.attemptsRemaining ?? 0} tries left.`);
+      }
+      throw err;
+    }
+  }
+
+  if (terminalState === "expired") {
+    return (
+      <Message
+        eyebrow={`Code expired · ${assetId}`}
+        title="This handover expired."
+        body="Ask the SIM desk to open a new one."
+      />
+    );
+  }
+  if (terminalState === "locked") {
+    return (
+      <Message
+        eyebrow={`Locked · ${assetId}`}
+        title="Too many wrong codes."
+        body="Ask the SIM desk to open a new handover."
+      />
+    );
+  }
+
+  if (!verified) {
+    const heading =
+      flow === "transfer-release"
+        ? "Enter the 6-digit release code from the SIM desk"
+        : flow === "transfer-receive"
+          ? "Enter the 6-digit receive code from the SIM desk"
+          : "Enter the 6-digit return code shown at the SIM desk";
+    return <CodeVerifyCard heading={heading} assetId={assetId} onVerify={verifyByAsset} />;
+  }
+
+  const effectiveToken = verified.useCookie ? "" : verified.token;
+  if (flow === "transfer-release" || flow === "transfer-receive" || verified.kind === "TRANSFER") {
+    const mode =
+      verified.transferRole === "receive" || flow === "transfer-receive"
+        ? "transfer-receive"
+        : "transfer-release";
+    return <TransferStepFlow mode={mode} token={effectiveToken} />;
+  }
+  return <BatchReturnFlow token={effectiveToken} />;
+}
+
 function App() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
   const mode = params.get("mode");
+  const flow = params.get("flow");
+  const assetId = params.get("a");
   const t = params.get("t");
   const capToken = params.get("token");
   const requestedItem = params.get("item");
 
+  if (mode === "return" && !t && !assetId) {
+    return <BatchReturnFlow token="" />;
+  }
+  if (assetId && (flow === "return" || flow === "transfer-release" || flow === "transfer-receive")) {
+    return <AssetQrArrivalFlow assetId={assetId} flow={flow} />;
+  }
   if ((mode === "transfer-release" || mode === "transfer-receive") && t) {
     return <TransferStepFlow mode={mode} token={t} />;
   }

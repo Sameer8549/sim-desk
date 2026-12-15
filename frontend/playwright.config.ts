@@ -30,6 +30,7 @@ export default defineConfig({
                 process.env.DATABASE_URL || "postgresql://simdesk@localhost:5432/simdesk",
               CORS_ORIGIN: "http://127.0.0.1:8443,http://localhost:8443",
               APP_URL: "http://127.0.0.1:8443",
+              PUBLIC_APP_URL: process.env.PUBLIC_APP_URL || "http://127.0.0.1:8443",
               ENABLE_JOBS: "false",
               NOTIFY_PROVIDER: "console",
               COOKIE_SECURE: "false",

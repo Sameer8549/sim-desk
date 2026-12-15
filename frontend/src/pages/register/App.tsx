@@ -656,6 +656,7 @@ function RegisterContent() {
                   <span className="asset-type">{assetType} inventory</span>
                   <strong className="inventory-id">{inventoryId}</strong>
                   <QrCode text={qrText} size={200} label={`QR code for ${inventoryId}`} />
+                  <small className="mono qr-fallback-url">{qrText}</small>
                   <p>Employees scan this QR to fill in their details when they take it</p>
                 </div>
                 <div className="label-sheet">
@@ -664,6 +665,7 @@ function RegisterContent() {
                     <div>
                       <span>HKBK · SIM Desk</span>
                       <strong>{inventoryId}</strong>
+                      <small className="mono qr-fallback-url">{qrText}</small>
                       <small>{saved ? maskedIdentifier(saved) : ""}</small>
                     </div>
                   </div>

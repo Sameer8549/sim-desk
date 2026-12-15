@@ -27,6 +27,7 @@ import { registerHandoverRoutes } from "./routes/handovers.js";
 import { registerHealthRoutes } from "./routes/health.js";
 import { registerNotificationRoutes } from "./routes/notifications.js";
 import { registerPublicEmployeeRoutes } from "./routes/public-employee.js";
+import { registerQrResolverRoutes } from "./routes/qr-resolver.js";
 import { registerReportRoutes } from "./routes/reports.js";
 import { registerReturnRoutes } from "./routes/returns.js";
 import { registerTodoRoutes } from "./routes/todo.js";
@@ -175,6 +176,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     await registerNotificationRoutes(app, { prisma, env, notificationService });
     await registerWebhookRoutes(app, { env, notificationService });
     await registerTodoRoutes(app, { prisma });
+    await registerQrResolverRoutes(app, { prisma, env, eventBus });
   }
 
   return app;

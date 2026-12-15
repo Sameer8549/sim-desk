@@ -112,9 +112,9 @@ test.describe("SIM Desk dual-context operator and employee flows", () => {
     const returnCode = (await returnCodeLocator.innerText()).trim();
     expect(returnCode).toMatch(/^\d{6}$/);
 
-    // Grab the return batch URL encoded inside the rendered QR dialog to simulate scanning on phone
+    // Grab the short QR resolver URL encoded inside the rendered QR dialog to simulate scanning on phone
     const qrTarget = await opPage.locator(".return-dialog [data-qr-text]").getAttribute("data-qr-text");
-    expect(qrTarget).toContain("/employee-return-transfer/index.html");
+    expect(qrTarget).toContain(`/s/${assetId}`);
 
     await empPage.goto(qrTarget!);
     await empPage.getByPlaceholder("123456").fill(returnCode);
