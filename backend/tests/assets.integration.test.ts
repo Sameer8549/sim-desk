@@ -117,7 +117,7 @@ describe.skipIf(!runLive)("PostgreSQL assets API integration & transaction rollb
         headers: { cookie },
       });
       expect(detail.statusCode).toBe(200);
-      expect(detail.json().qrUrl).toContain(`/employee-arrival/index.html?a=${createdId}`);
+      expect(detail.json().qrUrl).toContain(`/s/${createdId}`);
 
       const qr = await app.inject({
         method: "GET",

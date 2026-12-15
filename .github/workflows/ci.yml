@@ -31,6 +31,8 @@ jobs:
         run: pnpm --filter ./frontend exec tsc --noEmit
 
       - name: Build frontend
+        env:
+          VITE_PUBLIC_APP_URL: https://simdesk.hkbk.edu
         run: pnpm --filter ./frontend build
 
   backend:

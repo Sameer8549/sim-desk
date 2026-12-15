@@ -35,10 +35,10 @@ const HOLDER_SELECT = {
   mobile: true,
 } as const;
 
-/** Builds the QR arrival URL matching handoverUrl() in frontend/src/lib/store.ts. */
-export function buildHandoverArrivalUrl(appUrl: string, assetId: string): string {
-  const base = appUrl.replace(/\/$/, "");
-  return `${base}/employee-arrival/index.html?a=${encodeURIComponent(assetId)}`;
+/** Builds the short permanent QR resolver URL matching handoverUrl() in frontend/src/lib/store.ts. */
+export function buildHandoverArrivalUrl(publicAppUrl: string, assetId: string): string {
+  const base = publicAppUrl.replace(/\/$/, "");
+  return `${base}/s/${encodeURIComponent(assetId)}`;
 }
 
 function splitCsv(raw?: string): string[] {
@@ -351,7 +351,7 @@ export async function registerAssetRoutes(
           ...entry,
           ts: entry.ts.toISOString(),
         })),
-        qrUrl: buildHandoverArrivalUrl(env.APP_URL, asset.id),
+        qrUrl: buildHandoverArrivalUrl(env.PUBLIC_APP_URL, asset.id),
       };
     },
   );
@@ -372,11 +372,11 @@ export async function registerAssetRoutes(
         return reply.status(404).send({ error: "Asset not found" });
       }
 
-      const qrUrl = buildHandoverArrivalUrl(env.APP_URL, asset.id);
+      const qrUrl = buildHandoverArrivalUrl(env.PUBLIC_APP_URL, asset.id);
       const pngBuffer = await QRCode.toBuffer(qrUrl, {
         type: "png",
         width: 600,
-        margin: 2,
+        margin: 4,
         errorCorrectionLevel: "M",
       });
 
