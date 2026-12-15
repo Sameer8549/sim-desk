@@ -33,6 +33,8 @@ const envSchema = z.object({
   TWILIO_AUTH_TOKEN: z.string().optional(),
   TWILIO_WHATSAPP_FROM: z.string().optional(),
   WEBHOOK_BASE_URL: z.string().url().optional(),
+  UPLOAD_DIR: z.string().min(1).default("./uploads"),
+  ENABLE_BILL_OCR: z.enum(["true", "false"]).default("false"),
 });
 
 export type Env = z.infer<typeof envSchema>;

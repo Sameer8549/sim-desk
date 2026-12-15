@@ -23,13 +23,16 @@
     "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "^11.0.0",
     "@fastify/helmet": "^13.2.1",
+    "@fastify/multipart": "^10.1.10",
     "@fastify/rate-limit": "^11.3.0",
     "@node-rs/argon2": "^2.2.2",
     "@prisma/client": "^6.5.0",
     "fastify": "^5.2.0",
+    "pdfjs-dist": "^6.5.438",
     "pg": "^8.13.0",
     "pg-boss": "^12.42.0",
     "qrcode": "^1.5.4",
+    "xlsx": "^0.18.5",
     "zod": "^3.24.0"
   },
   "devDependencies": {
