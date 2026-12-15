@@ -90,7 +90,7 @@ test.describe("SIM Desk dual-context operator and employee flows", () => {
 
     // 5. Operator sees employee submission via live SSE and approves
     await expect(opPage.getByText("Form filled and verified")).toBeVisible();
-    await expect(opPage.getByText(empName)).toBeVisible();
+    await expect(opPage.locator(".handover-dialog").getByText(empName)).toBeVisible();
     await opPage.getByRole("button", { name: "Approve" }).click();
     await expect(opPage.getByText(/Handover approved/i)).toBeVisible();
 
@@ -150,9 +150,11 @@ test.describe("SIM Desk dual-context operator and employee flows", () => {
     await opPage.getByRole("button", { name: /Compare with inventory/i }).click();
 
     await expect(opPage.getByRole("heading", { name: "Results" })).toBeVisible();
-    await expect(opPage.getByText("No usage data does not mean a SIM is inactive.")).toBeVisible();
+    await expect(opPage.locator(".caution-banner")).toContainText("No usage data does not mean a SIM is inactive.");
     await opPage.getByRole("button", { name: /^Matched/i }).click();
     await expect(opPage.locator(".result-row").first()).toBeVisible();
+    await opPage.getByRole("button", { name: "Mark verified" }).first().click();
+    await expect(opPage.getByRole("button", { name: "Verified", exact: true }).first()).toBeVisible();
 
     // Check Analytics reads live data
     await opPage.goto("/reports/analytics/index.html");
