@@ -117,7 +117,7 @@ describe.skipIf(!runLive)(
           headers: { cookie },
         });
         expect(assetsRes.statusCode).toBe(200);
-        expect(Array.isArray(assetsRes.json().items)).toBe(true);
+        expect(Array.isArray(assetsRes.json().assets)).toBe(true);
 
         // Generate XLSX report & verify ReportDownload + ActivityLog
         const xlsxRes = await app.inject({
