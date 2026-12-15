@@ -8,3 +8,5 @@ dist/
 .DS_Store
 coverage/
 uploads/
+playwright-report/
+test-results/
