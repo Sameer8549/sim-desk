@@ -1,32 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import logo from "../../assets/hkbk-logo.png";
-import { verifyCode, latestHandover, liveState, appPath, getDB } from "../../lib/store";
+import { ApiError, apiFetch, apiUrl } from "../../lib/api";
+import { appPath } from "../../lib/store";
 
 type FrameState =
   | "opening"
+  | "not-found"
   | "no-handover"
   | "expired"
   | "used"
   | "verify"
   | "wrong"
   | "locked"
-  | "verified";
-
-const frameStates: FrameState[] = [
-  "opening",
-  "no-handover",
-  "expired",
-  "used",
-  "verify",
-  "wrong",
-  "locked",
-  "verified",
-];
-
-function getInitialState(): FrameState {
-  const requested = new URLSearchParams(window.location.search).get("state") as FrameState | null;
-  return requested && frameStates.includes(requested) ? requested : "verify";
-}
+  | "verified"
+  | "error";
 
 function Header() {
   return (
@@ -45,7 +32,12 @@ function Help() {
 }
 
 function Step({ value = "Step 1 of 4" }: { value?: string }) {
-  return <div className="arrival-step"><span>{value}</span><span className="arrival-mono">E1</span></div>;
+  return (
+    <div className="arrival-step">
+      <span>{value}</span>
+      <span className="arrival-mono">E1</span>
+    </div>
+  );
 }
 
 function MessageScreen({
@@ -68,19 +60,18 @@ function MessageScreen({
           <span>{eyebrow}</span>
           <h1>{title}</h1>
         </div>
-        {action && <button className="arrival-button" onClick={onAction}>{action}</button>}
+        {action && (
+          <button className="arrival-button" onClick={onAction}>
+            {action}
+          </button>
+        )}
         <Help />
       </main>
     </div>
   );
 }
 
-function Opening({ onComplete }: { onComplete: () => void }) {
-  useEffect(() => {
-    const timer = window.setTimeout(onComplete, 900);
-    return () => window.clearTimeout(timer);
-  }, [onComplete]);
-
+function Opening() {
   return (
     <div className="arrival-page">
       <Header />
@@ -104,7 +95,7 @@ function Opening({ onComplete }: { onComplete: () => void }) {
 
 function Verified({ onComplete }: { onComplete: () => void }) {
   useEffect(() => {
-    const timer = window.setTimeout(onComplete, 900);
+    const timer = window.setTimeout(onComplete, 350);
     return () => window.clearTimeout(timer);
   }, [onComplete]);
 
@@ -115,7 +106,9 @@ function Verified({ onComplete }: { onComplete: () => void }) {
         <Step value="Step 1 of 4" />
         <div className="verified-copy" role="status">
           <span className="verified-tick">
-            <svg viewBox="0 0 48 48" aria-hidden="true"><path d="m12 25 8 8 17-19" /></svg>
+            <svg viewBox="0 0 48 48" aria-hidden="true">
+              <path d="m12 25 8 8 17-19" />
+            </svg>
           </span>
           <h1>Verified</h1>
           <p>Opening your item details…</p>
@@ -127,32 +120,30 @@ function Verified({ onComplete }: { onComplete: () => void }) {
 }
 
 function Verify({
-  initialWrong,
   assetId,
+  presetToken,
   onVerified,
   onLocked,
+  onExpired,
 }: {
-  initialWrong: boolean;
   assetId: string | null;
-  onVerified: (token: string) => void;
+  presetToken: string | null;
+  onVerified: (result: { token: string; useCookie: boolean; kind?: string; transferRole?: string }) => void;
   onLocked: () => void;
+  onExpired: () => void;
 }) {
   const [code, setCode] = useState(["", "", "", "", "", ""]);
-  const [tries, setTries] = useState(initialWrong ? 2 : 3);
-  const [wrong, setWrong] = useState(initialWrong);
-  const [seconds, setSeconds] = useState(30);
+  const [tries, setTries] = useState(3);
+  const [wrong, setWrong] = useState(false);
+  const [errMsg, setErrMsg] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const inputs = useRef<Array<HTMLInputElement | null>>([]);
-
-  useEffect(() => {
-    if (seconds <= 0) return;
-    const timer = window.setInterval(() => setSeconds((value) => Math.max(0, value - 1)), 1000);
-    return () => window.clearInterval(timer);
-  }, [seconds]);
 
   function updateCode(index: number, event: ChangeEvent<HTMLInputElement>) {
     const value = event.target.value.replace(/\D/g, "").slice(-1);
     setWrong(false);
-    setCode((current) => current.map((digit, digitIndex) => digitIndex === index ? value : digit));
+    setErrMsg("");
+    setCode((current) => current.map((digit, digitIndex) => (digitIndex === index ? value : digit)));
     if (value && index < 5) inputs.current[index + 1]?.focus();
   }
 
@@ -160,30 +151,69 @@ function Verify({
     if (event.key === "Backspace" && !code[index] && index > 0) inputs.current[index - 1]?.focus();
   }
 
-  function submit() {
+  async function submit() {
     const entered = code.join("");
-    if (assetId) {
-      const result = verifyCode(assetId, entered);
-      if (result.ok) { onVerified(result.token); return; }
-      if (result.error === "none") { onLocked(); return; }
-    } else if (entered === "482148") {
-      onVerified("");
-      return;
+    if (entered.length !== 6) return;
+    setSubmitting(true);
+    setErrMsg("");
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        token: string;
+        kind?: string;
+        transferRole?: string;
+      }>("/public/handovers/verify", {
+        method: "POST",
+        public: true,
+        body: JSON.stringify({
+          ...(presetToken ? { token: presetToken } : {}),
+          ...(assetId ? { assetId } : {}),
+          code: entered,
+        }),
+      });
+      if (res.ok) {
+        let useCookie = false;
+        try {
+          const cookieProbe = await fetch(apiUrl("/public/handovers/session"), {
+            method: "GET",
+            credentials: "include",
+          });
+          useCookie = cookieProbe.ok;
+        } catch {
+          useCookie = false;
+        }
+        onVerified({
+          token: res.token,
+          useCookie,
+          kind: res.kind,
+          transferRole: res.transferRole,
+        });
+        return;
+      }
+    } catch (err) {
+      const apiErr = err as ApiError;
+      const payload = (apiErr.payload ?? {}) as { attemptsRemaining?: number; error?: string };
+      if (apiErr.status === 423 || payload.error === "locked") {
+        onLocked();
+        return;
+      }
+      if (apiErr.status === 410 || payload.error === "expired") {
+        onExpired();
+        return;
+      }
+      if (apiErr.status === 400 && payload.error === "wrong") {
+        const remaining = typeof payload.attemptsRemaining === "number" ? payload.attemptsRemaining : tries - 1;
+        setTries(Math.max(0, remaining));
+        setWrong(true);
+        setCode(["", "", "", "", "", ""]);
+        inputs.current[0]?.focus();
+        setSubmitting(false);
+        return;
+      }
+      setErrMsg(apiErr.message || "Verification failed. Please try again.");
+    } finally {
+      setSubmitting(false);
     }
-    const remaining = tries - 1;
-    if (remaining <= 0) {
-      onLocked();
-      return;
-    }
-    setTries(remaining);
-    setWrong(true);
-    setCode(["", "", "", "", "", ""]);
-    inputs.current[0]?.focus();
-  }
-
-  function resend() {
-    if (seconds > 0) return;
-    setSeconds(30);
   }
 
   return (
@@ -198,7 +228,9 @@ function Verify({
         <div className={`arrival-code ${wrong ? "is-wrong" : ""}`} aria-label="Six digit verification code">
           {code.map((digit, index) => (
             <input
-              ref={(element) => { inputs.current[index] = element; }}
+              ref={(element) => {
+                inputs.current[index] = element;
+              }}
               value={digit}
               onChange={(event) => updateCode(index, event)}
               onKeyDown={(event) => handleKey(index, event)}
@@ -211,51 +243,177 @@ function Verify({
             />
           ))}
         </div>
-        {wrong && <p className="code-error" role="alert">That code isn’t right. {tries} tries left.</p>}
+        {wrong && (
+          <p className="code-error" role="alert">
+            That code isn’t right. {tries} {tries === 1 ? "try" : "tries"} left.
+          </p>
+        )}
+        {errMsg && (
+          <p className="code-error" role="alert">
+            {errMsg}
+          </p>
+        )}
         <p className="privacy-note">We only use your number to confirm it’s you.</p>
-        <button className="resend-button" disabled={seconds > 0} onClick={resend}>
-          {seconds > 0 ? <>Resend in <span className="arrival-mono">0:{String(seconds).padStart(2, "0")}</span></> : "Resend code"}
+        <button
+          className="arrival-button"
+          disabled={submitting || code.some((digit) => !digit)}
+          onClick={() => void submit()}
+        >
+          {submitting ? "Verifying…" : "Verify code"}
         </button>
-        <button className="arrival-button" disabled={code.some((digit) => !digit)} onClick={submit}>Verify code</button>
         <Help />
       </main>
     </div>
   );
 }
 
-function initialFrame(assetId: string | null): FrameState {
-  if (!assetId) return getInitialState();
-  const h = latestHandover(assetId, getDB());
-  if (!h) return "no-handover";
-  const state = liveState(h);
-  if (state === "approved") return "used";
-  if (state === "expired") return "expired";
-  if (state === "closed" || state === "rejected") return "no-handover";
-  return "verify";
-}
-
 function App() {
-  const assetId = useMemo(() => new URLSearchParams(window.location.search).get("a"), []);
-  const [frame, setFrame] = useState<FrameState>(() => initialFrame(assetId));
-  const [token, setToken] = useState("");
+  const params = useMemo(() => new URLSearchParams(window.location.search), []);
+  const assetId = params.get("a");
+  const presetToken = params.get("t");
+  const stateParam = params.get("state");
+  const flowParam = params.get("flow");
 
-  if (frame === "opening") return <Opening onComplete={() => setFrame(initialFrame(assetId))} />;
+  const initialFrame: FrameState =
+    stateParam === "not-found"
+      ? "not-found"
+      : stateParam === "none"
+        ? "no-handover"
+        : stateParam === "expired"
+          ? "expired"
+          : stateParam === "locked"
+            ? "locked"
+            : stateParam === "completed"
+              ? "used"
+              : assetId
+                ? "opening"
+                : presetToken
+                  ? "verify"
+                  : "not-found";
+
+  const [frame, setFrame] = useState<FrameState>(initialFrame);
+  const [token, setToken] = useState(presetToken || "");
+  const [useCookieSession, setUseCookieSession] = useState(false);
+  const [kind, setKind] = useState<string>("ISSUE");
+  const [loadError, setLoadError] = useState("");
+
+  const checkStatus = useCallback(async () => {
+    if (stateParam) {
+      return;
+    }
+    if (!assetId) {
+      setFrame(presetToken ? "verify" : "not-found");
+      return;
+    }
+    setFrame("opening");
+    setLoadError("");
+    try {
+      const res = await apiFetch<{ status: string; kind?: string }>(
+        `/public/handovers/status?a=${encodeURIComponent(assetId)}`,
+        { public: true },
+      );
+      if (res.kind) setKind(res.kind);
+      if (res.status === "used") setFrame("used");
+      else if (res.status === "expired") setFrame("expired");
+      else if (res.status === "locked") setFrame("locked");
+      else if (res.status === "no-handover") setFrame("no-handover");
+      else setFrame("verify");
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Could not check handover status.");
+      setFrame("error");
+    }
+  }, [assetId, presetToken, stateParam]);
+
+  useEffect(() => {
+    void checkStatus();
+  }, [checkStatus]);
+
+  if (frame === "opening") return <Opening />;
+  if (frame === "not-found") {
+    return (
+      <MessageScreen
+        eyebrow="Handover link"
+        title="We couldn’t find an active handover link here. Check the label or ask the SIM desk for help."
+      />
+    );
+  }
+  if (frame === "error") {
+    return (
+      <MessageScreen
+        eyebrow="Connection issue"
+        title={loadError || "Could not check handover."}
+        action="Retry"
+        onAction={() => void checkStatus()}
+      />
+    );
+  }
   if (frame === "no-handover") {
-    return <MessageScreen eyebrow="Handover not open" title="The desk hasn’t opened a handover for this item. Ask the SIM desk to open one." action="Try again" onAction={() => setFrame("opening")} />;
+    return (
+      <MessageScreen
+        eyebrow={assetId ? `No open handover · ${assetId}` : "Handover not open"}
+        title="No handover is open for this item. Ask the SIM desk to open one."
+        action={assetId ? "Try again" : undefined}
+        onAction={assetId ? () => window.location.assign(`/s/${encodeURIComponent(assetId)}`) : undefined}
+      />
+    );
   }
   if (frame === "expired") {
-    return <MessageScreen eyebrow="Code expired" title="This handover expired. Ask the desk for a new code." action="Try again" onAction={() => setFrame("opening")} />;
+    return (
+      <MessageScreen
+        eyebrow={assetId ? `Code expired · ${assetId}` : "Code expired"}
+        title="This handover expired. Ask the desk for a new code."
+        action={assetId ? "Try again" : undefined}
+        onAction={assetId ? () => window.location.assign(`/s/${encodeURIComponent(assetId)}`) : undefined}
+      />
+    );
   }
   if (frame === "used") {
-    return <MessageScreen eyebrow="Already complete" title="This item was already received." />;
+    return (
+      <MessageScreen
+        eyebrow={assetId ? `Already complete · ${assetId}` : "Already complete"}
+        title="This item was already received."
+      />
+    );
   }
   if (frame === "locked") {
-    return <MessageScreen eyebrow="Verification locked" title="Too many tries, or the handover closed. Ask the desk." />;
+    return (
+      <MessageScreen
+        eyebrow={assetId ? `Verification locked · ${assetId}` : "Verification locked"}
+        title="This handover is locked after too many wrong tries. Ask the desk for a new handover."
+      />
+    );
   }
   if (frame === "verified") {
-    return <Verified onComplete={() => window.location.assign(appPath(`/employee-receive/index.html${token ? `?t=${token}` : ""}`))} />;
+    return (
+      <Verified
+        onComplete={() => {
+          const isTransferReceive = kind === "TRANSFER" || flowParam === "transfer-receive";
+          const tokenQuery = useCookieSession ? "" : `t=${encodeURIComponent(token)}`;
+          if (kind === "RETURN") {
+            const q = ["mode=return", tokenQuery].filter(Boolean).join("&");
+            window.location.assign(appPath(`/employee-return-transfer/index.html?${q}`));
+            return;
+          }
+          const q = [tokenQuery, isTransferReceive ? "flow=transfer" : ""].filter(Boolean).join("&");
+          window.location.assign(appPath(q ? `/employee-receive/index.html?${q}` : "/employee-receive/index.html"));
+        }}
+      />
+    );
   }
-  return <Verify initialWrong={frame === "wrong"} assetId={assetId} onVerified={(t) => { setToken(t); setFrame("verified"); }} onLocked={() => setFrame("locked")} />;
+  return (
+    <Verify
+      assetId={assetId}
+      presetToken={presetToken}
+      onVerified={(result) => {
+        setToken(result.token);
+        setUseCookieSession(result.useCookie);
+        if (result.kind) setKind(result.kind);
+        setFrame("verified");
+      }}
+      onLocked={() => setFrame("locked")}
+      onExpired={() => setFrame("expired")}
+    />
+  );
 }
 
 export default App;

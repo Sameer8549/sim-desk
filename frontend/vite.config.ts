@@ -1,4 +1,4 @@
-import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type HtmlTagDescriptor, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import fs from 'node:fs'
@@ -8,9 +8,20 @@ import siteConfiguration from './.figma/make/site.json'
 
 
 // Vite config — https://vitejs.dev/config/
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   // .figma/make/deploy-preview passes `--mode development` for cached-preview builds.
   const emitSourcemaps = mode === 'development'
+  const fileEnv = loadEnv(mode, process.cwd(), 'VITE_')
+  const publicAppUrl = (process.env.VITE_PUBLIC_APP_URL ?? fileEnv.VITE_PUBLIC_APP_URL ?? '').trim()
+
+  if (command === 'build' && mode === 'production') {
+    if (!publicAppUrl) {
+      throw new Error('VITE_PUBLIC_APP_URL is required in production builds.')
+    }
+    if (/^https?:\/\/localhost(?::\d+)?(?:\/|$)/i.test(publicAppUrl)) {
+      throw new Error(`VITE_PUBLIC_APP_URL must not start with http://localhost in production builds (got "${publicAppUrl}").`)
+    }
+  }
 
   return {
     base: process.env.FIGMA_PUBLIC_URL ? `${process.env.FIGMA_PUBLIC_URL}/` : '/',
@@ -31,6 +42,7 @@ export default defineConfig(({ mode }) => {
           analytics: path.resolve(__dirname, 'reports/analytics/index.html'),
           downloads: path.resolve(__dirname, 'reports/downloads/index.html'),
           activity: path.resolve(__dirname, 'reports/activity/index.html'),
+          login: path.resolve(__dirname, 'login/index.html'),
           prototype: path.resolve(__dirname, 'prototype/index.html'),
           employeeSystem: path.resolve(__dirname, 'employee-system/index.html'),
           employeeArrival: path.resolve(__dirname, 'employee-arrival/index.html'),
@@ -65,6 +77,17 @@ react(),
       host: process.env.FIGMA_DEV_SERVER_HOST || '0.0.0.0',
       port: parseInt(process.env.PORT || '8443'),
       strictPort: true,
+      proxy: {
+        '/api': {
+          target: process.env.VITE_DEV_PROXY_TARGET || 'http://127.0.0.1:3001',
+          changeOrigin: true,
+          rewrite: (reqPath) => reqPath.replace(/^\/api/, ''),
+        },
+        '/s': {
+          target: process.env.VITE_DEV_PROXY_TARGET || 'http://127.0.0.1:3001',
+          changeOrigin: true,
+        },
+      },
       // Tool files are separate from application source and must not trigger preview updates.
       watch: {
         ignored: ['**/.figma/**'],
@@ -73,6 +96,17 @@ react(),
     preview: {
       host: process.env.FIGMA_DEV_SERVER_HOST || '0.0.0.0',
       port: parseInt(process.env.PORT || '8443'),
+      proxy: {
+        '/api': {
+          target: process.env.VITE_DEV_PROXY_TARGET || 'http://127.0.0.1:3001',
+          changeOrigin: true,
+          rewrite: (reqPath) => reqPath.replace(/^\/api/, ''),
+        },
+        '/s': {
+          target: process.env.VITE_DEV_PROXY_TARGET || 'http://127.0.0.1:3001',
+          changeOrigin: true,
+        },
+      },
     },
   }
 })
