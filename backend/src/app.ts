@@ -16,6 +16,7 @@ import {
   type NotificationProvider,
 } from "./notifications/providers.js";
 import { NotificationService } from "./notifications/service.js";
+import { registerAnalyticsRoutes } from "./routes/analytics.js";
 import { registerAssetRoutes } from "./routes/assets.js";
 import { registerAuthRoutes, type PasswordResetLinkPayload } from "./routes/auth.js";
 import { registerBillRoutes } from "./routes/bills.js";
@@ -24,6 +25,7 @@ import { registerHandoverAuthRoutes } from "./routes/handovers-auth.js";
 import { registerHandoverRoutes } from "./routes/handovers.js";
 import { registerHealthRoutes } from "./routes/health.js";
 import { registerNotificationRoutes } from "./routes/notifications.js";
+import { registerReportRoutes } from "./routes/reports.js";
 import { registerReturnRoutes } from "./routes/returns.js";
 import { registerTodoRoutes } from "./routes/todo.js";
 import { registerWebhookRoutes } from "./routes/webhooks.js";
@@ -160,6 +162,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     await registerAuthRoutes(app, { prisma, env, onPasswordResetLink });
     await registerAssetRoutes(app, { prisma, env });
     await registerBillRoutes(app, { prisma, env, ocrExtract: billOcrExtract, onQueueParseBill });
+    await registerAnalyticsRoutes(app, { prisma });
+    await registerReportRoutes(app, { prisma });
     await registerEmployeeRoutes(app, { prisma });
     await registerHandoverAuthRoutes(app, { prisma, env, eventBus });
     await registerHandoverRoutes(app, { prisma, env, eventBus });
