@@ -495,3 +495,20 @@ model PasswordResetToken {
 
   @@index([operatorId])
 }
+
+model ReportDownload {
+  id                 String   @id @default(cuid())
+  fileName           String
+  report             String
+  groupBy            String
+  format             String
+  rangeFrom          String?
+  rangeTo            String?
+  departments        String[]
+  rowCount           Int      @default(0)
+  includeFullNumbers Boolean  @default(false)
+  generatedBy        String
+  createdAt          DateTime @default(now())
+
+  @@index([createdAt])
+}
