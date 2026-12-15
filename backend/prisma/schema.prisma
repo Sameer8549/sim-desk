@@ -166,6 +166,7 @@ model Asset {
   reminders        Reminder[]
   transfers     TransferSession[]
   suspensionDrafts SuspensionDraft[]
+  telecomRequests  TelecomRequest[]
 
   @@index([type, status])
   @@index([holderId])
@@ -522,4 +523,24 @@ model ReportDownload {
   createdAt          DateTime @default(now())
 
   @@index([createdAt])
+}
+
+model TelecomRequest {
+  id          String   @id @default(cuid())
+  assetId     String
+  asset       Asset    @relation(fields: [assetId], references: [id])
+  iccid       String
+  action      String
+  provider    String
+  mode        String
+  reference   String
+  status      String
+  reason      String
+  draftText   String?
+  confirmedBy String
+  confirmedAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  @@index([assetId, createdAt])
+  @@index([reference])
 }

@@ -20,6 +20,7 @@ const envSchema = z
       .default("info"),
     ALLOW_DB_RESET: z.enum(["true", "false"]).optional(),
     COOKIE_SECURE: z.enum(["true", "false"]).optional(),
+    COOKIE_DOMAIN: z.string().trim().min(1).optional(),
     SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(24),
     BODY_LIMIT_BYTES: z.coerce.number().int().min(1024).max(10_485_760).default(1_048_576),
     LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100).default(5),
@@ -39,6 +40,12 @@ const envSchema = z
     WEBHOOK_BASE_URL: z.string().url().optional(),
     UPLOAD_DIR: z.string().min(1).default("./uploads"),
     ENABLE_BILL_OCR: z.enum(["true", "false"]).default("false"),
+    TELECOM_PROVIDER: z.enum(["manual", "airtel"]).default("manual"),
+    AIRTEL_API_BASE_URL: z.string().optional(),
+    AIRTEL_CLIENT_ID: z.string().optional(),
+    AIRTEL_CLIENT_SECRET: z.string().optional(),
+    AIRTEL_ACCOUNT_ID: z.string().optional(),
+    ALERT_WEBHOOK_URL: z.string().url().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === "production") {

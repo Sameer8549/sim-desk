@@ -30,8 +30,10 @@ import { registerPublicEmployeeRoutes } from "./routes/public-employee.js";
 import { registerQrResolverRoutes } from "./routes/qr-resolver.js";
 import { registerReportRoutes } from "./routes/reports.js";
 import { registerReturnRoutes } from "./routes/returns.js";
+import { registerTelecomRoutes } from "./routes/telecom.js";
 import { registerTodoRoutes } from "./routes/todo.js";
 import { registerWebhookRoutes } from "./routes/webhooks.js";
+import { createTelecomProvider, type TelecomProvider } from "./telecom/providers.js";
 
 const LOG_REDACT_PATHS = [
   "req.headers.cookie",
@@ -54,6 +56,7 @@ const LOG_REDACT_PATHS = [
   "*.imei",
   "*.iccid",
   "*.token",
+  "*.clientSecret",
 ];
 
 export interface BuildAppOptions {
@@ -63,6 +66,7 @@ export interface BuildAppOptions {
   eventBus?: HandoverEventBus;
   notificationProvider?: NotificationProvider;
   notificationService?: NotificationService;
+  telecomProvider?: TelecomProvider;
   billOcrExtract?: OcrExtractFn;
   onQueueParseBill?: (billId: string, actor: string) => Promise<void>;
   onPasswordResetLink?: (payload: PasswordResetLinkPayload) => void | Promise<void>;
@@ -161,6 +165,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const provider = options.notificationProvider ?? createNotificationProvider(env);
     const notificationService =
       options.notificationService ?? new NotificationService(prisma, provider, env.QUIET_HOURS_TZ);
+    const telecomProvider = options.telecomProvider ?? createTelecomProvider(env);
 
     await registerAuthRoutes(app, { prisma, env, onPasswordResetLink });
     await registerActivityRoutes(app, { prisma });
@@ -174,6 +179,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     await registerHandoverRoutes(app, { prisma, env, eventBus });
     await registerReturnRoutes(app, { prisma, env, eventBus, notificationService });
     await registerNotificationRoutes(app, { prisma, env, notificationService });
+    await registerTelecomRoutes(app, { prisma, env, telecomProvider });
     await registerWebhookRoutes(app, { env, notificationService });
     await registerTodoRoutes(app, { prisma });
     await registerQrResolverRoutes(app, { prisma, env, eventBus });
