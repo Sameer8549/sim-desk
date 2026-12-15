@@ -241,10 +241,11 @@ function App() {
                 <span className="asset-type">{assetType} inventory</span>
                 <strong className="inventory-id">{inventoryId}</strong>
                 <QrCode text={qrText} size={200} label={`QR code for ${inventoryId}`} />
+                <small className="mono qr-fallback-url">{qrText}</small>
                 <p>Employees scan this QR to fill in their details when they take it</p>
               </div>
               <div className="label-sheet">
-                <div className="sheet-label"><QrCode text={qrText} size={96} label="" /><div><span>HKBK · SIM Desk</span><strong>{inventoryId}</strong><small>{saved ? maskedIdentifier(saved) : ""}</small></div></div>
+                <div className="sheet-label"><QrCode text={qrText} size={96} label="" /><div><span>HKBK · SIM Desk</span><strong>{inventoryId}</strong><small className="mono qr-fallback-url">{qrText}</small><small>{saved ? maskedIdentifier(saved) : ""}</small></div></div>
                 <div className="cut-line"><span>Printable label sheet · 100%</span></div>
               </div>
             </div>
