@@ -1,6 +1,7 @@
 import { HandoverState, type PrismaClient } from "@prisma/client";
 import { PgBoss } from "pg-boss";
 import type { HandoverEventBus } from "../lib/events.js";
+import { RETURN_LADDER_QUEUE, runReturnLadder } from "./return-ladder.js";
 
 export const EXPIRE_HANDOVERS_QUEUE = "expire-handovers";
 
@@ -83,7 +84,7 @@ export async function expireStaleHandovers(
   return updated;
 }
 
-/** Starts the PostgreSQL-backed pg-boss job runner and schedules periodic handover expiry. */
+/** Starts the PostgreSQL-backed pg-boss job runner and schedules periodic handover expiry and daily return ladder. */
 export async function startHandoverJobs(
   prisma: PrismaClient,
   databaseUrl: string,
@@ -96,6 +97,12 @@ export async function startHandoverJobs(
     await expireStaleHandovers(prisma, eventBus);
   });
   await boss.schedule(EXPIRE_HANDOVERS_QUEUE, "* * * * *");
+
+  await boss.createQueue(RETURN_LADDER_QUEUE);
+  await boss.work(RETURN_LADDER_QUEUE, async () => {
+    await runReturnLadder(prisma);
+  });
+  await boss.schedule(RETURN_LADDER_QUEUE, "0 8 * * *");
 
   return {
     boss,

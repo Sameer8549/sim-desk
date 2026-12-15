@@ -12,9 +12,12 @@ import type { DbHealthResult } from "./db/prisma.js";
 import { HandoverEventBus } from "./lib/events.js";
 import { registerAssetRoutes } from "./routes/assets.js";
 import { registerAuthRoutes, type PasswordResetLinkPayload } from "./routes/auth.js";
+import { registerEmployeeRoutes } from "./routes/employees.js";
 import { registerHandoverAuthRoutes } from "./routes/handovers-auth.js";
 import { registerHandoverRoutes } from "./routes/handovers.js";
 import { registerHealthRoutes } from "./routes/health.js";
+import { registerReturnRoutes } from "./routes/returns.js";
+import { registerTodoRoutes } from "./routes/todo.js";
 
 const LOG_REDACT_PATHS = [
   "req.headers.cookie",
@@ -138,8 +141,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   if (prisma) {
     await registerAuthRoutes(app, { prisma, env, onPasswordResetLink });
     await registerAssetRoutes(app, { prisma, env });
+    await registerEmployeeRoutes(app, { prisma });
     await registerHandoverAuthRoutes(app, { prisma, env, eventBus });
     await registerHandoverRoutes(app, { prisma, env, eventBus });
+    await registerReturnRoutes(app, { prisma, env, eventBus });
+    await registerTodoRoutes(app, { prisma });
   }
 
   return app;
