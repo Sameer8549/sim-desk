@@ -309,6 +309,19 @@ export async function registerReturnRoutes(
             data: { state: HandoverState.SCANNED },
           });
         });
+
+        const firstItem = await prisma.handoverItem.findFirst({
+          where: { batchId: batch.id },
+          select: { assetId: true },
+        });
+        eventBus.emit({
+          event: "handover.scanned",
+          token: batch.token,
+          assetId: firstItem?.assetId ?? "",
+          kind: batch.kind,
+          state: HandoverState.SCANNED,
+          expiresAt: batch.expiresAt.toISOString(),
+        });
       }
 
       return reply.status(200).send({ ok: true, token: batch.token });
@@ -553,6 +566,59 @@ export async function registerReturnRoutes(
         }
         throw err;
       }
+    },
+  );
+
+  app.post(
+    "/returns/:id/reject",
+    {
+      preHandler: [requireOperator, requireCsrf],
+    },
+    async (request, reply) => {
+      const { id } = batchParamSchema.parse(request.params);
+      const body = z
+        .object({ reason: z.string().trim().max(500).default("Rejected by operator") })
+        .parse(request.body ?? {});
+      const operator = request.operator!;
+
+      const batch = await prisma.handoverBatch.findFirst({
+        where: { OR: [{ id }, { token: id }] },
+        include: { items: { select: { assetId: true } } },
+      });
+      if (!batch) {
+        return reply.status(404).send({ error: "Return batch not found" });
+      }
+
+      await prisma.$transaction(async (tx) => {
+        await tx.handoverBatch.update({
+          where: { id: batch.id },
+          data: { state: HandoverState.REJECTED, rejectReason: body.reason },
+        });
+        await tx.handoverItem.updateMany({
+          where: { batchId: batch.id },
+          data: { state: HandoverState.REJECTED },
+        });
+        await tx.activityLog.create({
+          data: {
+            action: "Handover rejected",
+            assetId: batch.items.length === 1 ? batch.items[0]!.assetId : null,
+            assetRef: batch.items.map((i) => i.assetId).join(", ") || "—",
+            details: `${batch.submittedName ?? "Employee"}: ${body.reason}`,
+            actor: operator.name,
+          },
+        });
+      });
+
+      eventBus.emit({
+        event: "handover.rejected",
+        token: batch.token,
+        assetId: batch.items[0]?.assetId ?? "",
+        kind: HandoverKind.RETURN,
+        state: HandoverState.REJECTED,
+        expiresAt: batch.expiresAt.toISOString(),
+      });
+
+      return reply.status(200).send({ ok: true, batchId: batch.id });
     },
   );
 

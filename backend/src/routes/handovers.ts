@@ -1015,7 +1015,71 @@ export async function registerHandoverRoutes(
     },
   );
 
+  app.get(
+    "/transfers/:id",
+    {
+      preHandler: [requireOperator],
+    },
+    async (request, reply) => {
+      const { id } = transferParamSchema.parse(request.params);
+      const session = await prisma.transferSession.findUnique({
+        where: { id },
+        include: {
+          releaseHandover: true,
+          receiveHandover: true,
+          fromEmployee: { select: { id: true, name: true, employeeId: true, department: true } },
+          asset: { select: { id: true, type: true, status: true, number: true, imei: true } },
+        },
+      });
+      if (!session) {
+        return reply.status(404).send({ error: "Transfer session not found" });
+      }
+      return {
+        transferSession: {
+          id: session.id,
+          assetId: session.assetId,
+          state: session.state,
+          fromEmployee: session.fromEmployee,
+        },
+        release: serializeOperatorHandover(session.releaseHandover),
+        receive: serializeOperatorHandover(session.receiveHandover),
+      };
+    },
+  );
+
   // Public employee endpoints
+  app.get("/public/handovers/status", async (request, reply) => {
+    const q = request.query as { a?: string };
+    const assetId = typeof q.a === "string" ? q.a.trim() : "";
+    if (!assetId) {
+      return reply.status(400).send({ error: "assetId query param a is required" });
+    }
+    const latest = await prisma.handover.findFirst({
+      where: { assetId },
+      orderBy: { createdAt: "desc" },
+      select: { kind: true, state: true, expiresAt: true },
+    });
+    if (!latest) {
+      return { status: "no-handover" };
+    }
+    let state = latest.state;
+    if (
+      latest.expiresAt.getTime() <= Date.now() &&
+      (state === HandoverState.WAITING ||
+        state === HandoverState.SCANNED ||
+        state === HandoverState.FILLED)
+    ) {
+      state = HandoverState.EXPIRED;
+    }
+    if (state === HandoverState.APPROVED) return { status: "used", kind: latest.kind };
+    if (state === HandoverState.EXPIRED) return { status: "expired", kind: latest.kind };
+    if (state === HandoverState.LOCKED) return { status: "locked", kind: latest.kind };
+    if (state === HandoverState.CLOSED || state === HandoverState.REJECTED) {
+      return { status: "no-handover", kind: latest.kind };
+    }
+    return { status: "verify", kind: latest.kind };
+  });
+
   app.get("/public/handovers/:token", async (request, reply) => {
     const { token } = tokenParamSchema.parse(request.params);
     const handover = await prisma.handover.findUnique({
@@ -1259,7 +1323,7 @@ export async function registerHandoverRoutes(
     },
   );
 
-  // Server-Sent Events: Public employee handover stream
+  // Server-Sent Events: Public employee handover (or batch return) stream
   app.get("/public/handovers/:token/events", async (request, reply) => {
     const { token } = tokenParamSchema.parse(request.params);
     const handover = await prisma.handover.findUnique({
@@ -1273,22 +1337,39 @@ export async function registerHandoverRoutes(
       },
     });
 
-    if (!handover) {
+    const batch = !handover
+      ? await prisma.handoverBatch.findUnique({
+          where: { token },
+          include: { items: { select: { assetId: true }, take: 1 } },
+        })
+      : null;
+
+    if (!handover && !batch) {
       return reply.status(404).send({ error: "Handover not found" });
     }
 
+    const initialPayload = handover
+      ? {
+          event: "state",
+          token: handover.token,
+          assetId: handover.assetId,
+          kind: handover.kind,
+          state: handover.state,
+          expiresAt: handover.expiresAt.toISOString(),
+          ts: new Date().toISOString(),
+        }
+      : {
+          event: "state",
+          token: batch!.token,
+          assetId: batch!.items[0]?.assetId ?? "",
+          kind: batch!.kind,
+          state: batch!.state,
+          expiresAt: batch!.expiresAt.toISOString(),
+          ts: new Date().toISOString(),
+        };
+
     writeSseHeaders(reply);
-    reply.raw.write(
-      formatSseFrame("state", {
-        event: "state",
-        token: handover.token,
-        assetId: handover.assetId,
-        kind: handover.kind,
-        state: handover.state,
-        expiresAt: handover.expiresAt.toISOString(),
-        ts: new Date().toISOString(),
-      }),
-    );
+    reply.raw.write(formatSseFrame("state", initialPayload));
 
     const unsubscribe = eventBus.onToken(token, (payload) => {
       if (!reply.raw.destroyed) {
